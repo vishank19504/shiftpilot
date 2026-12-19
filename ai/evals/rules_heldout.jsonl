@@ -1,0 +1,25 @@
+{"text": "Closers shouldn't close more than 2 nights back to back", "status": "parsed", "spec": {"type": "max_consecutive", "tag": "closing", "max": 2, "appliesTo": "everyone"}}
+{"text": "nobody can work over 5 days straight", "status": "parsed", "spec": {"type": "max_consecutive", "tag": null, "max": 5, "appliesTo": "everyone"}}
+{"text": "Emma can close at most 2 nights in a row", "status": "parsed", "spec": {"type": "max_consecutive", "tag": "closing", "max": 2, "appliesTo": "u-emma"}}
+{"text": "Give everyone at least 10 hours of rest between shifts", "status": "parsed", "spec": {"type": "min_rest", "minutes": 600}}
+{"text": "12 hour gap between shifts minimum", "status": "parsed", "spec": {"type": "min_rest", "minutes": 720}}
+{"text": "Never more than one shift per day for anyone", "status": "parsed", "spec": {"type": "max_shifts_per_day", "max": 1}}
+{"text": "Max two shifts each day", "status": "parsed", "spec": {"type": "max_shifts_per_day", "max": 2}}
+{"text": "Jordan and Vishank should not work together", "status": "parsed", "spec": {"type": "not_together", "userIds": ["u-jordan", "u-vishank"]}}
+{"text": "Please don't schedule Ana with Priya", "status": "parsed", "spec": {"type": "not_together", "userIds": ["u-ana", "u-priya"]}}
+{"text": "Sam prefers afternoons", "status": "parsed", "spec": {"type": "prefer", "userId": "u-sam", "part": "afternoon"}}
+{"text": "Emma likes to work evenings", "status": "parsed", "spec": {"type": "prefer", "userId": "u-emma", "part": "evening"}}
+{"text": "Maya can't work Saturdays", "status": "parsed", "spec": {"type": "unavailable", "userId": "u-maya", "days": [5], "startMin": 0, "endMin": 1440}}
+{"text": "Leo can't work after 10pm", "status": "parsed", "spec": {"type": "unavailable", "userId": "u-leo", "days": [0, 1, 2, 3, 4, 5, 6], "startMin": 1320, "endMin": 1440}}
+{"text": "Priya isn't available before 9am", "status": "parsed", "spec": {"type": "unavailable", "userId": "u-priya", "days": [0, 1, 2, 3, 4, 5, 6], "startMin": 0, "endMin": 540}}
+{"text": "Jordan can't work Mondays or Fridays", "status": "parsed", "spec": {"type": "unavailable", "userId": "u-jordan", "days": [0, 4], "startMin": 0, "endMin": 1440}}
+{"text": "Vishank cannot work after 11pm", "status": "parsed", "spec": {"type": "unavailable", "userId": "u-vishank", "days": [0, 1, 2, 3, 4, 5, 6], "startMin": 1380, "endMin": 1440}}
+{"text": "Ana can't work on weekdays before noon", "status": "parsed", "spec": {"type": "unavailable", "userId": "u-ana", "days": [0, 1, 2, 3, 4], "startMin": 0, "endMin": 720}}
+{"text": "Chris can't work Tuesdays", "status": "needs_clarification"}
+{"text": "Emma can't work on", "status": "needs_clarification"}
+{"text": "Maya and Pat never together", "status": "needs_clarification"}
+{"text": "Overtime must be approved by HR", "status": "unsupported"}
+{"text": "Everyone gets a 15 minute break every 4 hours", "status": "unsupported"}
+{"text": "Hire two more cashiers", "status": "unsupported"}
+{"text": "Text me if someone calls out", "status": "unsupported"}
+{"text": "Leo should be paid more than Sam", "status": "unsupported"}

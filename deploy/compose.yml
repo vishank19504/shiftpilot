@@ -1,0 +1,42 @@
+services:
+  mongo:
+    restart: unless-stopped
+
+  ai:
+    ports: !reset []
+    restart: unless-stopped
+    environment:
+      AI_INTERNAL_TOKEN: ${AI_INTERNAL_TOKEN:?Set an AI service token}
+      ANTHROPIC_API_KEY: ""
+      OPENAI_API_KEY: ""
+      LANGFUSE_PUBLIC_KEY: ""
+      LANGFUSE_SECRET_KEY: ""
+
+  api:
+    ports: !reset []
+    restart: unless-stopped
+    environment:
+      WEB_ORIGIN: ${SHIFT_PUBLIC_URL:?Set the public HTTPS URL}
+      COOKIE_SECURE: "true"
+      JWT_SECRET: ${JWT_SECRET:?Set a session secret}
+      AI_INTERNAL_TOKEN: ${AI_INTERNAL_TOKEN:?Set an AI service token}
+      SEED_ADMIN_PASSWORD: ${SHIFT_ADMIN_PASSWORD:?Set an administrator password}
+      SEED_MANAGER_PASSWORD: ${SHIFT_MANAGER_PASSWORD:?Set a manager password}
+      SEED_WORKER_PASSWORD: ${SHIFT_WORKER_PASSWORD:?Set a worker password}
+
+  web:
+    ports: !reset []
+    restart: unless-stopped
+    build:
+      args:
+        NEXT_PUBLIC_SOCKET_URL: ${SHIFT_PUBLIC_URL:?Set the public HTTPS URL}
+        NEXT_PUBLIC_DEMO_LOGIN: "false"
+
+  gateway:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on: [web, api]

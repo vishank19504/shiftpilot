@@ -1,0 +1,24 @@
+#!/bin/sh
+set -eu
+
+# Check the Git index so a forced add or a staged secret is still caught.
+blocked=$(git ls-files --cached --ignored --exclude-standard)
+if [ -n "$blocked" ]; then
+  printf '%s\n%s\n' 'Ignored files are staged. Remove them from the Git index:' "$blocked" >&2
+  exit 1
+fi
+
+private_key='-----BEGIN ([[:alnum:] ]+ )?PRIVATE KEY( BLOCK)?-----'
+provider_token='gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{45,}|(AKIA|ASIA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|sk-(ant-|proj-|svcacct-)?[A-Za-z0-9_-]{24,}|xox[baprs]-[A-Za-z0-9-]{12,}|sk_(live|test)_[A-Za-z0-9]{16,}|re_[A-Za-z0-9]{8}_[A-Za-z0-9]{15,}'
+service_credentials='(mongodb(\+srv)?|postgres(ql)?|mysql|rediss?)://[^[:space:]/:@]+:[^[:space:]/@]+@'
+secret_assignment="^[[:space:]]*(export[[:space:]]+)?(JWT_SECRET|AI_INTERNAL_TOKEN|(SHIFT|SEED)_(ADMIN|MANAGER|WORKER)_PASSWORD|ANTHROPIC_API_KEY|OPENAI_API_KEY|RESEND_API_KEY|LANGFUSE_SECRET_KEY)[[:space:]]*[=:][[:space:]]*[\"']?[A-Za-z0-9_+/:=-]{24,}"
+
+if matches=$(git grep --cached -I -l -E -e "$private_key" -e "$provider_token" -e "$service_credentials" -e "$secret_assignment" -- .); then
+  printf '%s\n%s\n' 'Possible credentials in staged files. Review these paths before committing:' "$matches" >&2
+  exit 1
+else
+  status=$?
+  if [ "$status" -ne 1 ]; then
+    exit "$status"
+  fi
+fi

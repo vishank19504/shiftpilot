@@ -1,0 +1,49 @@
+services:
+  mongo:
+    image: mongo:7
+    # A single-node replica set: multi-document transactions need one.
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    volumes: [mongo-data:/data/db]
+    healthcheck:
+      # Starts the replica set on first boot, then reports healthy once it has a primary.
+      test: ["CMD", "mongosh", "--quiet", "--eval",
+             "try { rs.status().ok } catch (e) { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'mongo:27017'}]}).ok }"]
+      interval: 5s
+      retries: 20
+
+  ai:
+    build: ./ai
+    environment:
+      AI_INTERNAL_TOKEN: ${AI_INTERNAL_TOKEN:-local-dev-token}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      TRACE_FILE: /tmp/traces.jsonl
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_HOST: ${LANGFUSE_HOST:-https://cloud.langfuse.com}
+    ports: ["8000:8000"]
+
+  api:
+    build: ./api
+    depends_on:
+      mongo: { condition: service_healthy }
+      ai: { condition: service_started }
+    environment:
+      MONGODB_URI: mongodb://mongo:27017/shiftpilot?replicaSet=rs0
+      AI_URL: http://ai:8000
+      AI_INTERNAL_TOKEN: ${AI_INTERNAL_TOKEN:-local-dev-token}
+      JWT_SECRET: ${JWT_SECRET:-change-me-before-sharing}
+      WEB_ORIGIN: http://localhost:3000
+      SEED_DEMO: "true"
+    ports: ["4000:4000"]
+
+  web:
+    build:
+      context: ./web
+      args:
+        API_URL: http://api:4000
+    depends_on: [api]
+    ports: ["3000:3000"]
+
+volumes:
+  mongo-data:

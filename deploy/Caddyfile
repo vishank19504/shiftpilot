@@ -1,0 +1,9 @@
+:8080 {
+    @api path /api/v1/* /socket.io /socket.io/*
+    handle @api {
+        reverse_proxy api:4000
+    }
+    handle {
+        reverse_proxy web:3000
+    }
+}

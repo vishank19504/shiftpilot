@@ -1,0 +1,12 @@
+fastapi==0.115.14
+uvicorn[standard]>=0.30
+pydantic>=2.8
+ortools>=9.11
+scikit-learn>=1.5
+numpy>=2.0
+pandas>=2.2
+httpx>=0.27
+pytest>=8.0
+spacy>=3.8,<3.9
+# Word vectors for the semantic half of policy retrieval (optional: falls back to keywords without it)
+en_core_web_md @ https://github.com/explosion/spacy-models/releases/download/en_core_web_md-3.8.0/en_core_web_md-3.8.0-py3-none-any.whl
