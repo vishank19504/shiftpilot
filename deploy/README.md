@@ -6,11 +6,11 @@ This setup runs the website, API, AI service and MongoDB on one server. Tailscal
 
 1. Sign up for [Oracle Cloud Free Tier](https://www.oracle.com/cloud/free/). Oracle may verify a card. Keep the account on its free tier and use resources within the [Always Free limits](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm).
 2. In your home region, create a `VM.Standard.A1.Flex` instance with Ubuntu 24.04 ARM64, 2 OCPUs, 12 GB of RAM and the default boot volume. Add an SSH key and assign a public IP for initial SSH access. Limit inbound SSH to your IP in the instance's network security rules. Funnel handles public web traffic, so the VM's app ports stay private.
-3. From the Mac, copy the ZIP to the VM and open an SSH session. Replace the two uppercase placeholders with the downloaded private key path and the VM's public IP address.
+3. Save the current project archive as `shiftpilot.zip` in Downloads. Then copy it to the VM and open an SSH session. Replace `KEY_PATH` and `VM_IP` with your private key path and the VM’s public IP.
 
    ```bash
    chmod 600 "KEY_PATH"
-   scp -i "KEY_PATH" ~/Downloads/shiftpilot-free-deploy.zip ubuntu@VM_IP:~/
+   scp -i "KEY_PATH" ~/Downloads/shiftpilot.zip ubuntu@VM_IP:~/
    ssh -i "KEY_PATH" ubuntu@VM_IP
    ```
 
@@ -22,7 +22,7 @@ This setup runs the website, API, AI service and MongoDB on one server. Tailscal
    ```bash
    sudo apt-get update
    sudo apt-get install -y unzip openssl python3 curl
-   unzip ~/shiftpilot-free-deploy.zip
+   unzip ~/shiftpilot.zip
    cd ~/shiftpilot
    bash deploy/start.sh
    ```
