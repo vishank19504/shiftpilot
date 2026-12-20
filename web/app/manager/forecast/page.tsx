@@ -8,7 +8,23 @@ import { useLocationId } from "@/components/useLocation";
 import { api } from "@/lib/api";
 import { DAYS } from "@/lib/time";
 
-interface Suggestion { templateId: string; label: string; day: number; current: number; suggested: number; peakPerHour: number }
+interface Suggestion {
+  templateId: string;
+  label: string;
+  day: number;
+  current: number;
+  suggested: number;
+  peakPerHour: number;
+}
+
+function suggestionKey(suggestion: Suggestion) {
+  return `${suggestion.templateId}:${suggestion.day}`;
+}
+
+function needsChange(suggestion: Suggestion) {
+  return suggestion.suggested !== suggestion.current;
+}
+
 interface Forecast {
   modelVersion: string;
   dataSource: string;
@@ -44,9 +60,10 @@ function ForecastScreen() {
   const load = useCallback(async () => {
     if (!locationId) return;
     setData(null);
-    const f = await api.get<Forecast>(`/forecasts?locationId=${locationId}&weekType=${weekType}`);
-    setData(f);
-    setPicked(new Set(f.suggestions.filter((s) => s.suggested !== s.current).map((s) => `${s.templateId}:${s.day}`)));
+    const forecast = await api.get<Forecast>(`/forecasts?locationId=${locationId}&weekType=${weekType}`);
+    setData(forecast);
+    const changed = forecast.suggestions.filter(needsChange);
+    setPicked(new Set(changed.map(suggestionKey)));
   }, [locationId, weekType]);
   useEffect(() => {
     load();
@@ -54,7 +71,9 @@ function ForecastScreen() {
 
   async function apply() {
     if (!data) return;
-    const changes = data.suggestions.filter((s) => picked.has(`${s.templateId}:${s.day}`)).map((s) => ({ templateId: s.templateId, day: s.day, staff: s.suggested }));
+    const changes = data.suggestions
+      .filter((suggestion) => picked.has(suggestionKey(suggestion)))
+      .map(({ templateId, day, suggested }) => ({ templateId, day, staff: suggested }));
     setBusy(true);
     try {
       await api.post("/forecasts/apply", { locationId, changes });
@@ -67,8 +86,17 @@ function ForecastScreen() {
     }
   }
 
-  const changed = data?.suggestions.filter((s) => s.suggested !== s.current) ?? [];
-  const gb = data?.backtest.gradient_boosting;
+  function pick(key: string, checked: boolean) {
+    setPicked((previous) => {
+      const next = new Set(previous);
+      if (checked) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }
+
+  const changed = data?.suggestions.filter(needsChange) ?? [];
+  const model = data?.backtest.gradient_boosting;
   const naive = data?.backtest.seasonal_naive;
 
   return (
@@ -84,13 +112,13 @@ function ForecastScreen() {
         } />
 
       {!data && <Spinner label="Training and back-testing" />}
-      {data && gb && naive && (
+      {data && model && naive && (
         <>
           <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
-            <StatCard label="Model error (MAPE)" value={`${gb.mape.toFixed(1)}%`} hint={`Gradient boosting, last ${data.weeksBacktested} weeks`} />
+            <StatCard label="Model error (MAPE)" value={`${model.mape.toFixed(1)}%`} hint={`Gradient boosting, last ${data.weeksBacktested} weeks`} />
             <StatCard label="Baseline error" value={`${naive.mape.toFixed(1)}%`} hint="Same hour last week (seasonal naive)" />
-            <StatCard label="Improvement" value={`${(naive.mape - gb.mape).toFixed(1)} pts`} tone={gb.mape < naive.mape ? "good" : "warn"}
-              hint={gb.mape < naive.mape ? "Model beats the baseline" : "Baseline is as good; use it"} />
+            <StatCard label="Improvement" value={`${(naive.mape - model.mape).toFixed(1)} pts`} tone={model.mape < naive.mape ? "good" : "warn"}
+              hint={model.mape < naive.mape ? "Model beats the baseline" : "Baseline is as good; use it"} />
             <StatCard label="Staffing changes" value={changed.length} hint="Shifts where the forecast disagrees with today's staffing" tone={changed.length ? "warn" : "default"} />
           </div>
 
@@ -124,12 +152,12 @@ function ForecastScreen() {
                 </thead>
                 <tbody className="divide-y divide-ink-100">
                   {changed.map((s) => {
-                    const key = `${s.templateId}:${s.day}`;
+                    const key = suggestionKey(s);
                     return (
                       <tr key={key} className="hover:bg-ink-50">
                         <td className="px-5 py-2.5">
                           <input type="checkbox" className="h-4 w-4 p-0" checked={picked.has(key)}
-                            onChange={(e) => setPicked((p) => { const n = new Set(p); if (e.target.checked) n.add(key); else n.delete(key); return n; })} />
+                            onChange={(e) => pick(key, e.target.checked)} />
                         </td>
                         <td className="font-medium text-ink-900">{s.label}</td>
                         <td>{DAYS[s.day]}</td>

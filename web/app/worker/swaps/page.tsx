@@ -41,20 +41,29 @@ function Swaps() {
   useEffect(() => {
     const week = weekStartOf(todayIso());
     type Mine = { shifts: { day: number; label: string; started: boolean }[] };
-    Promise.all([api.get<Mine>(`/me/shifts?week=${week}`), api.get<Mine>(`/me/shifts?week=${addDays(week, 7)}`)]).then(([a, b]) => {
-      const upcoming = [...a.shifts, ...b.shifts].filter((s) => !s.started);
-      const out: string[] = [];
-      if (upcoming[0]) out.push(`Can someone take my ${DAYS_LONG[upcoming[0].day]} ${upcoming[0].label.toLowerCase()}? I have exam prep`);
-      if (upcoming[1]) out.push(`I need ${DAYS_LONG[upcoming[1].day]} off`);
-      out.push("give away my shift");
-      setExamples(out);
+    Promise.all([
+      api.get<Mine>(`/me/shifts?week=${week}`),
+      api.get<Mine>(`/me/shifts?week=${addDays(week, 7)}`),
+    ]).then(([thisWeek, nextWeek]) => {
+      const upcoming = [...thisWeek.shifts, ...nextWeek.shifts].filter((shift) => !shift.started);
+      const [first, second] = upcoming;
+      const examples = [];
+      if (first) {
+        examples.push(`Can someone take my ${DAYS_LONG[first.day]} ${first.label.toLowerCase()}? I have exam prep`);
+      }
+      if (second) examples.push(`I need ${DAYS_LONG[second.day]} off`);
+      examples.push("give away my shift");
+      setExamples(examples);
     });
   }, []);
 
   const load = useCallback(async () => {
-    const [a, m] = await Promise.all([api.get<Swap[]>("/swaps?scope=available"), api.get<Swap[]>("/swaps?scope=mine")]);
-    setAvailable(a);
-    setMine(m);
+    const [openSwaps, mySwaps] = await Promise.all([
+      api.get<Swap[]>("/swaps?scope=available"),
+      api.get<Swap[]>("/swaps?scope=mine"),
+    ]);
+    setAvailable(openSwaps);
+    setMine(mySwaps);
   }, []);
   useEffect(() => {
     load();
@@ -63,12 +72,12 @@ function Swaps() {
 
   async function parse(e?: FormEvent, text?: string) {
     e?.preventDefault();
-    const msg = (text ?? message).trim();
-    if (!msg) return;
-    setMessage(msg);
+    const draft = (text ?? message).trim();
+    if (!draft) return;
+    setMessage(draft);
     setBusy("parse");
     try {
-      setParsed(await api.post<Parsed>("/swaps/parse", { message: msg }));
+      setParsed(await api.post<Parsed>("/swaps/parse", { message: draft }));
     } catch (err) {
       toast(errorText(err), "error");
     } finally {

@@ -96,8 +96,22 @@ COUNT = r"(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
 
 def _parse_offline(req: RuleParseRequest) -> RuleParseResult:
     text = req.text.strip().lower()
-    roster = [p.model_dump() for p in req.roster]
+    roster = [person.model_dump() for person in req.roster]
+    return (
+        _not_together(text, roster, req)
+        or _consecutive(text, roster)
+        or _min_rest(text)
+        or _shifts_per_day(text)
+        or _preference(text, roster, req)
+        or _unavailable(text, roster, req)
+        or RuleParseResult(
+            status="unsupported",
+            message=f"I can't turn that into a scheduling rule. Supported rules: {SUPPORTED}.",
+        )
+    )
 
+
+def _not_together(text: str, roster: list[dict], req: RuleParseRequest) -> RuleParseResult | None:
     match = re.search(r"\b([a-z]+)\s+and\s+([a-z]+)\s+(?:should never|should not|shouldn't|can't|cannot|must not|mustn't|never|can never)\s+(?:work|be scheduled|be on|share)\b", text)
     if not match:
         match = (
@@ -105,12 +119,17 @@ def _parse_offline(req: RuleParseRequest) -> RuleParseResult:
             re.search(r"\bkeep\s+([a-z]+)\s+and\s+([a-z]+)\s+(?:apart|separate|on different shifts)\b", text)
         )
     if match:
-        a, b = match_name(match.group(1), roster), match_name(match.group(2), roster)
-        if not a or not b:
-            missing = match.group(1) if not a else match.group(2)
-            return _unknown_person(missing, req)
-        return RuleParseResult(status="parsed", spec=NotTogetherRule(userIds=[a["id"], b["id"]]))
+        first = match_name(match.group(1), roster)
+        second = match_name(match.group(2), roster)
+        if first is None:
+            return _unknown_person(match.group(1), req)
+        if second is None:
+            return _unknown_person(match.group(2), req)
+        return RuleParseResult(status="parsed", spec=NotTogetherRule(userIds=[first["id"], second["id"]]))
+    return None
 
+
+def _consecutive(text: str, roster: list[dict]) -> RuleParseResult | None:
     match = (
         re.search(rf"(?:more than|over|no more than|at most|maximum of|max(?:imum)?|up to)\s+{COUNT}\s+(?:\w+\s+)?(?:shifts?|nights?|days?|closes|closings?)\s*(?:in a row|consecutively|back[- ]to[- ]back|straight|consecutive)", text) or
         re.search(rf"(?:more than|no more than|at most|max(?:imum)?(?: of)?|up to)\s+{COUNT}\s+consecutive\s+(\w+)", text)
@@ -129,12 +148,19 @@ def _parse_offline(req: RuleParseRequest) -> RuleParseResult:
         limit = to_number(match.group(1))
         if limit is not None and exclusive:
             limit -= 1
-        tag = "closing" if re.search(r"clos|night", text) else ("opening" if re.search(r"open|morning", text) else None)
+        tag = None
+        if re.search(r"clos|night", text):
+            tag = "closing"
+        elif re.search(r"open|morning", text):
+            tag = "opening"
         person = _leading_person(text, roster)
         if limit is None or not 1 <= limit <= 6:
             return RuleParseResult(status="unsupported", message="The limit must be between 1 and 6 in a row.")
         return RuleParseResult(status="parsed", spec=MaxConsecutiveRule(tag=tag, max=limit, appliesTo=person["id"] if person else "everyone"))
+    return None
 
+
+def _min_rest(text: str) -> RuleParseResult | None:
     match = (
         re.search(rf"{COUNT}\s*(?:hours?|hrs?)\s*(?:of rest|off|rest|break)?\s*(?:between|in between)", text) or
         re.search(rf"(?:at least|minimum(?: of)?|min)\s+{COUNT}\s*(?:hours?|hrs?)\s*(?:of rest|rest|off)", text)
@@ -144,7 +170,10 @@ def _parse_offline(req: RuleParseRequest) -> RuleParseResult:
         if hours is None or not 1 <= hours <= 24:
             return RuleParseResult(status="unsupported", message="Rest must be between 1 and 24 hours.")
         return RuleParseResult(status="parsed", spec=MinRestRule(minutes=hours * 60))
+    return None
 
+
+def _shifts_per_day(text: str) -> RuleParseResult | None:
     match = (
         re.search(rf"(?:more than|no more than|at most|max(?:imum)?(?: of)?|only)\s+{COUNT}\s+shifts?\s+(?:a|per|in a|in one|each)\s+day", text) or
         re.search(rf"^{COUNT}\s+shifts?\s+(?:a|per|each)\s+day\s+(?:max|maximum|at most|tops)\b", text)
@@ -152,29 +181,38 @@ def _parse_offline(req: RuleParseRequest) -> RuleParseResult:
     if not match and re.search(r"\bno double shifts?\b|\bno doubles\b", text):
         return RuleParseResult(status="parsed", spec=MaxShiftsPerDayRule(max=1))
     if not match:
-        n = re.search(rf"\b(?:nobody|no one|no-one)\b.*?\bworks?\s+{COUNT}\s+shifts?\s+(?:a|per|in a|in one|on the same|each)\s+day", text)
-        if n and to_number(n.group(1)):
-            return RuleParseResult(status="parsed", spec=MaxShiftsPerDayRule(max=max(1, to_number(n.group(1)) - 1)))
+        forbidden = re.search(rf"\b(?:nobody|no one|no-one)\b.*?\bworks?\s+{COUNT}\s+shifts?\s+(?:a|per|in a|in one|on the same|each)\s+day", text)
+        limit = to_number(forbidden.group(1)) if forbidden else None
+        if limit:
+            return RuleParseResult(status="parsed", spec=MaxShiftsPerDayRule(max=max(1, limit - 1)))
     if match:
         limit = to_number(match.group(1))
         if limit is None or not 1 <= limit <= 4:
             return RuleParseResult(status="unsupported", message="The per-day limit must be between 1 and 4.")
         return RuleParseResult(status="parsed", spec=MaxShiftsPerDayRule(max=limit))
+    return None
 
+
+def _preference(text: str, roster: list[dict], req: RuleParseRequest) -> RuleParseResult | None:
     match = re.search(r"\b([a-z]+)\s+(?:prefers?|likes?|wants?|would rather|'d rather)\s+(?:to\s+)?(?:work\s+)?(?:the\s+)?(mornings?|afternoons?|evenings?|nights?)", text)
     if not match:
         bare = re.search(r"\b([a-z]+)\s+(?:prefers?|likes?|would rather)\s*(?:to work)?\s*$", text)
-        if bare and match_name(bare.group(1), roster):
-            who = match_name(bare.group(1), roster)
-            return RuleParseResult(status="needs_clarification",
-                                   message=f"What does {who['name']} prefer: mornings, afternoons or evenings?")
+        person = match_name(bare.group(1), roster) if bare else None
+        if person:
+            return RuleParseResult(
+                status="needs_clarification",
+                message=f"What does {person['name']} prefer: mornings, afternoons or evenings?",
+            )
     if match:
         person = match_name(match.group(1), roster)
         if not person:
             return _unknown_person(match.group(1), req)
         part = {"morning": "morning", "afternoon": "afternoon", "evening": "evening", "night": "evening"}[match.group(2).rstrip("s")]
         return RuleParseResult(status="parsed", spec=PreferRule(userId=person["id"], part=part))
+    return None
 
+
+def _unavailable(text: str, roster: list[dict], req: RuleParseRequest) -> RuleParseResult | None:
     match = (
         re.search(r"\b([a-z]+)\s+(?:can't|cannot|can not|shouldn't|should not|won't|isn't able to|is unable to|must not|never)\s+(?:work|works|be scheduled|come in)\b(.*)$", text) or
         re.search(r"\b([a-z]+)\s+(?:is not|isn't|is never)\s+(?:available|free)\b(.*)$", text)
@@ -184,13 +222,14 @@ def _parse_offline(req: RuleParseRequest) -> RuleParseResult:
         if not person:
             return _unknown_person(match.group(1), req)
         rest = match.group(2)
-        days = find_days(rest) or list(range(7))
+        matched_days = find_days(rest)
+        days = matched_days or list(range(7))
         at = find_single_time(rest)
         if re.search(r"\bbefore\b", rest) and at is not None:
             window = (0, at)
         elif re.search(r"\bafter\b", rest) and at is not None:
             window = (at, 1440)
-        elif at is None and find_days(rest):
+        elif at is None and matched_days:
             window = (0, 1440)
         else:
             return RuleParseResult(
@@ -198,13 +237,12 @@ def _parse_offline(req: RuleParseRequest) -> RuleParseResult:
                 message=f"When can't {person['name']} work? Try \"before 10am on weekdays\" or \"on Fridays\".",
             )
         return RuleParseResult(status="parsed", spec=UnavailableRule(userId=person["id"], days=days, startMin=window[0], endMin=window[1]))
-
-    return RuleParseResult(status="unsupported", message=f"I can't turn that into a scheduling rule. Supported rules: {SUPPORTED}.")
+    return None
 
 
 def _leading_person(low: str, roster: list[dict]) -> Optional[dict]:
-    first = low.split()[0] if low.split() else ""
-    return match_name(first, roster)
+    tokens = low.split()
+    return match_name(tokens[0] if tokens else "", roster)
 
 
 def _unknown_person(name: str, req: RuleParseRequest) -> RuleParseResult:

@@ -37,7 +37,12 @@ function Activity() {
     api.get<Traces>("/ai/traces").then(setTraces);
   }, []);
 
-  const totals = traces ? Object.values(traces.summary).reduce((a, f) => ({ calls: a.calls + f.calls, failures: a.failures + f.failures, cost: a.cost + f.costUsd }), { calls: 0, failures: 0, cost: 0 }) : null;
+  const totals = { calls: 0, failures: 0, cost: 0 };
+  for (const stats of Object.values(traces?.summary ?? {})) {
+    totals.calls += stats.calls;
+    totals.failures += stats.failures;
+    totals.cost += stats.costUsd;
+  }
 
   return (
     <>
@@ -74,7 +79,7 @@ function Activity() {
       {tab === "ai" && (
         <>
           {!traces && <Spinner />}
-          {traces && totals && (
+          {traces && (
             <>
               <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
                 <StatCard label="AI calls" value={totals.calls} hint="Since the AI service started" />

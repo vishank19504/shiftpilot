@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 from collections import defaultdict
+from itertools import combinations
 
 from ortools.sat.python import cp_model
 
@@ -69,10 +70,9 @@ def solve(req: SolveRequest) -> SolveResult:
         load = sum(shifts[s].minutes * assign_vars[(w_id, s)] for s in s_ids)
         model.Add(load <= workers[w_id].maxWeeklyMinutes)
         loads[w_id] = load
-        for i, a in enumerate(s_ids):
-            for b in s_ids[i + 1 :]:
-                if overlaps(shifts[a], shifts[b]):
-                    model.Add(assign_vars[(w_id, a)] + assign_vars[(w_id, b)] <= 1)
+        for first, second in combinations(s_ids, 2):
+            if overlaps(shifts[first], shifts[second]):
+                model.Add(assign_vars[(w_id, first)] + assign_vars[(w_id, second)] <= 1)
 
     neighbors: dict[str, list] = defaultdict(list)
     for n in req.neighborShifts:
@@ -112,8 +112,7 @@ def solve(req: SolveRequest) -> SolveResult:
             if is_preferred(workers[w_id], shifts[s]):
                 preference_terms.append(assign_vars[(w_id, s)])
 
-    # Fairness: shrink the gap between the busiest and least busy worker,
-    # counting only people who could work at least one shift.
+    # Compare hours only for workers who can take at least one shift.
     objective = UNFILLED_PENALTY * sum(unfilled.values())
     if loads:
         horizon = max(w.maxWeeklyMinutes for w in req.workers)
@@ -145,16 +144,17 @@ def solve(req: SolveRequest) -> SolveResult:
     return _result(req, assignments, unfilled_ids, status_name, started)
 
 
-def _add_min_rest(model, x, by_worker, shifts, minutes):
-    for w_id, s_ids in by_worker.items():
-        for i, a in enumerate(s_ids):
-            for b in s_ids[i + 1 :]:
-                sa, sb = shifts[a], shifts[b]
-                if overlaps(sa, sb):
-                    continue
-                first, second = (sa, sb) if absolute_start(sa) <= absolute_start(sb) else (sb, sa)
-                if absolute_start(second) - absolute_end(first) < minutes:
-                    model.Add(x[(w_id, a)] + x[(w_id, b)] <= 1)
+def _add_min_rest(model, assign_vars, by_worker, shifts, minutes):
+    for worker_id, shift_ids in by_worker.items():
+        for first_id, second_id in combinations(shift_ids, 2):
+            first, second = shifts[first_id], shifts[second_id]
+            if overlaps(first, second):
+                continue
+            if absolute_start(first) > absolute_start(second):
+                first, second = second, first
+            gap = absolute_start(second) - absolute_end(first)
+            if gap < minutes:
+                model.Add(assign_vars[(worker_id, first_id)] + assign_vars[(worker_id, second_id)] <= 1)
 
 
 def _add_max_consecutive(model, x, by_worker, shifts, rule: MaxConsecutiveRule, neighbors=None):

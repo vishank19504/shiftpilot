@@ -3,20 +3,46 @@
 import { useState } from "react";
 import { DAYS, fmtTime } from "@/lib/time";
 
-export interface Point { day: number; hour: number; predicted: number; lastWeek: number }
+export interface Point {
+  day: number;
+  hour: number;
+  predicted: number;
+  lastWeek: number;
+}
 
 const FORECAST = "#257de0";
 const LAST_WEEK = "#f47230";
 
 export function DemandChart({ points }: { points: Point[] }) {
   const [hover, setHover] = useState<number | null>(null);
-  const width = 980, height = 280, padLeft = 44, padRight = 12, padTop = 12, padBottom = 34;
-  const max = Math.ceil(Math.max(...points.flatMap((p) => [p.predicted, p.lastWeek]), 10) / 20) * 20;
-  const x = (i: number) => padLeft + (i / Math.max(1, points.length - 1)) * (width - padLeft - padRight);
-  const y = (v: number) => padTop + (1 - v / max) * (height - padTop - padBottom);
-  const path = (key: "predicted" | "lastWeek") => points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p[key]).toFixed(1)}`).join("");
+  const width = 980;
+  const height = 280;
+  const padLeft = 44;
+  const padRight = 12;
+  const padTop = 12;
+  const padBottom = 34;
+  const plotWidth = width - padLeft - padRight;
+  const plotHeight = height - padTop - padBottom;
+  const lastIndex = points.length - 1;
+
+  let peak = 10;
+  for (const point of points) {
+    peak = Math.max(peak, point.predicted, point.lastWeek);
+  }
+  const max = Math.ceil(peak / 20) * 20;
+  const x = (index: number) => padLeft + (index / Math.max(1, lastIndex)) * plotWidth;
+  const y = (value: number) => padTop + (1 - value / max) * plotHeight;
+
+  function path(key: "predicted" | "lastWeek") {
+    return points.map((point, index) => {
+      const command = index === 0 ? "M" : "L";
+      return `${command}${x(index).toFixed(1)},${y(point[key]).toFixed(1)}`;
+    }).join("");
+  }
+
   const ticks = [0, max / 2, max];
-  const dayStarts = DAYS.map((_, d) => points.findIndex((p) => p.day === d)).filter((i) => i >= 0);
+  const dayStarts = DAYS.map((_, day) => points.findIndex((point) => point.day === day))
+    .filter((index) => index >= 0);
   const hoveredPoint = hover !== null ? points[hover] : null;
 
   return (
@@ -31,8 +57,8 @@ export function DemandChart({ points }: { points: Point[] }) {
           onMouseMove={(e) => {
             const box = e.currentTarget.getBoundingClientRect();
             const mouseX = ((e.clientX - box.left) / box.width) * width;
-            const i = Math.round(((mouseX - padLeft) / (width - padLeft - padRight)) * (points.length - 1));
-            setHover(i >= 0 && i < points.length ? i : null);
+            const index = Math.round(((mouseX - padLeft) / plotWidth) * lastIndex);
+            setHover(index >= 0 && index <= lastIndex ? index : null);
           }}>
           {ticks.map((t) => (
             <g key={t}>

@@ -25,6 +25,8 @@ def record(feature: str, provider: str, model: str, started: float, usage: dict[
     from .prompts import version
 
     latency_ms = int((time.perf_counter() - started) * 1000)
+    input_cost = tokens_in / 1e6 * PRICE_PER_MTOK["input"]
+    output_cost = tokens_out / 1e6 * PRICE_PER_MTOK["output"]
     entry = {
         "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "feature": feature,
@@ -34,14 +36,14 @@ def record(feature: str, provider: str, model: str, started: float, usage: dict[
         "latencyMs": latency_ms,
         "inputTokens": tokens_in,
         "outputTokens": tokens_out,
-        "costUsd": round(tokens_in / 1e6 * PRICE_PER_MTOK["input"] + tokens_out / 1e6 * PRICE_PER_MTOK["output"], 6),
+        "costUsd": round(input_cost + output_cost, 6),
         "ok": ok,
     }
     with _lock:
         _recent.append(entry)
         try:
-            with open(TRACE_FILE, "a", encoding="utf-8") as fh:
-                fh.write(json.dumps(entry) + "\n")
+            with open(TRACE_FILE, "a", encoding="utf-8") as log:
+                log.write(json.dumps(entry) + "\n")
         except OSError:
             pass
     langfuse.send(entry)
@@ -60,15 +62,23 @@ def summary() -> dict:
     for row in rows:
         stats = by_feature.setdefault(row["feature"], {"calls": 0, "failures": 0, "costUsd": 0.0, "latencies": []})
         stats["calls"] += 1
-        stats["failures"] += 0 if row["ok"] else 1
+        if not row["ok"]:
+            stats["failures"] += 1
         stats["costUsd"] += row["costUsd"]
         stats["latencies"].append(row["latencyMs"])
     summary_by_feature = {}
     for name, stats in by_feature.items():
         latencies = sorted(stats["latencies"])
-        p95 = latencies[min(len(latencies) - 1, int(0.95 * len(latencies)))] if latencies else 0
-        p50 = latencies[len(latencies) // 2] if latencies else 0
-        summary_by_feature[name] = {"calls": stats["calls"], "failures": stats["failures"], "costUsd": round(stats["costUsd"], 4), "p50LatencyMs": p50, "p95LatencyMs": p95}
+        count = len(latencies)
+        p50 = latencies[count // 2]
+        p95 = latencies[min(count - 1, int(0.95 * count))]
+        summary_by_feature[name] = {
+            "calls": stats["calls"],
+            "failures": stats["failures"],
+            "costUsd": round(stats["costUsd"], 4),
+            "p50LatencyMs": p50,
+            "p95LatencyMs": p95,
+        }
     return summary_by_feature
 
 

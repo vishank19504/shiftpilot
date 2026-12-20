@@ -52,8 +52,14 @@ export function matches(doc: Record<string, unknown>, filter: Filter): boolean {
 function applyUpdate<T>(doc: T, update: Update<T>): T {
   const next = { ...doc } as Record<string, unknown>;
   Object.assign(next, update.$set ?? {});
-  for (const [key, by] of Object.entries(update.$inc ?? {})) next[key] = ((next[key] as number) ?? 0) + (by as number);
-  for (const [key, value] of Object.entries(update.$push ?? {})) next[key] = [...((next[key] as unknown[]) ?? []), value];
+  for (const [key, amount] of Object.entries(update.$inc ?? {})) {
+    const current = (next[key] as number | undefined) ?? 0;
+    next[key] = current + (amount as number);
+  }
+  for (const [key, value] of Object.entries(update.$push ?? {})) {
+    const items = (next[key] as unknown[] | undefined) ?? [];
+    next[key] = [...items, value];
+  }
   return next as T;
 }
 
@@ -63,13 +69,15 @@ export class MemoryCollection<T extends { _id: string }> implements Collection<T
   private docs = new Map<string, T>();
 
   async find(filter: Filter = {}, options: FindOptions = {}): Promise<T[]> {
-    let rows = [...this.docs.values()].filter((d) => matches(d as Record<string, unknown>, filter));
+    let rows = [...this.docs.values()].filter((doc) => matches(doc as Record<string, unknown>, filter));
     if (options.sort) {
       const [[key, direction]] = Object.entries(options.sort);
       rows.sort((a, b) => {
         const left = (a as Record<string, never>)[key];
         const right = (b as Record<string, never>)[key];
-        return left < right ? -direction : left > right ? direction : 0;
+        if (left < right) return -direction;
+        if (left > right) return direction;
+        return 0;
       });
     }
     if (options.limit) rows = rows.slice(0, options.limit);
@@ -77,7 +85,9 @@ export class MemoryCollection<T extends { _id: string }> implements Collection<T
   }
 
   async findOne(filter: Filter): Promise<T | null> {
-    for (const doc of this.docs.values()) if (matches(doc as Record<string, unknown>, filter)) return clone(doc);
+    for (const doc of this.docs.values()) {
+      if (matches(doc as Record<string, unknown>, filter)) return clone(doc);
+    }
     return null;
   }
 
@@ -96,37 +106,36 @@ export class MemoryCollection<T extends { _id: string }> implements Collection<T
   }
 
   async updateMany(filter: Filter, update: Update<T>): Promise<number> {
-    let n = 0;
+    let count = 0;
     for (const [id, doc] of this.docs) {
       if (matches(doc as Record<string, unknown>, filter)) {
         this.docs.set(id, applyUpdate(doc, update));
-        n++;
+        count++;
       }
     }
-    return n;
+    return count;
   }
 
   // No await between the check and the write, so this is atomic in Node's single thread.
   async findOneAndUpdate(filter: Filter, update: Update<T>): Promise<T | null> {
     for (const [id, doc] of this.docs) {
-      if (matches(doc as Record<string, unknown>, filter)) {
-        const next = applyUpdate(doc, update);
-        this.docs.set(id, next);
-        return clone(next);
-      }
+      if (!matches(doc as Record<string, unknown>, filter)) continue;
+      const updated = applyUpdate(doc, update);
+      this.docs.set(id, updated);
+      return clone(updated);
     }
     return null;
   }
 
   async deleteMany(filter: Filter): Promise<number> {
-    let n = 0;
+    let count = 0;
     for (const [id, doc] of this.docs) {
       if (matches(doc as Record<string, unknown>, filter)) {
         this.docs.delete(id);
-        n++;
+        count++;
       }
     }
-    return n;
+    return count;
   }
 
   async count(filter: Filter = {}): Promise<number> {

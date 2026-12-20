@@ -36,12 +36,12 @@ function PolicyQA() {
 
   async function ask(e?: FormEvent, text?: string) {
     e?.preventDefault();
-    const q = (text ?? question).trim();
-    if (q.length < 3) return;
+    const draft = (text ?? question).trim();
+    if (draft.length < 3) return;
     setBusy(true);
     try {
-      const a = await api.post<Answer>("/policy/ask", { question: q });
-      setHistory((h) => [{ ...a, question: q }, ...h]);
+      const answer = await api.post<Answer>("/policy/ask", { question: draft });
+      setHistory((previous) => [{ ...answer, question: draft }, ...previous]);
       setQuestion("");
     } catch (err) {
       toast(errorText(err), "error");

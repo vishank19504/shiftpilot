@@ -50,8 +50,8 @@ function Templates() {
     if (!draft) return;
     setBusy(true);
     try {
-      const body = { locationId, label: draft.label, days: draft.days, startMin: draft.startMin, endMin: draft.endMin,
-        staffNeeded: draft.staffNeeded, requiredCert: draft.requiredCert, tags: draft.tags };
+      const { label, days, startMin, endMin, staffNeeded, requiredCert, tags } = draft;
+      const body = { locationId, label, days, startMin, endMin, staffNeeded, requiredCert, tags };
       if (draft._id) await api.put(`/templates/${draft._id}`, body);
       else await api.post("/templates", body);
       toast("Template saved. Generate a week to use it.");
@@ -71,8 +71,16 @@ function Templates() {
     await load();
   }
 
-  const perWeek = rows?.reduce((sum, t) => sum + t.days.reduce((s, d) => s + (t.staffByDay?.[String(d)] ?? t.staffNeeded), 0), 0) ?? 0;
-  const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+  let perWeek = 0;
+  for (const template of rows ?? []) {
+    const seats = template.days.reduce((total, day) => {
+      return total + (template.staffByDay?.[String(day)] ?? template.staffNeeded);
+    }, 0);
+    perWeek += seats;
+  }
+  const toggle = <T,>(list: T[], value: T) => (
+    list.includes(value) ? list.filter((item) => item !== value) : [...list, value]
+  );
 
   return (
     <>

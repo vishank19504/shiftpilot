@@ -6,10 +6,12 @@ import { logger } from "../logger.js";
 import type { Realtime } from "./context.js";
 
 function cookieValue(header: string | undefined, name: string): string | undefined {
-  return header
-    ?.split(";")
-    .map((part) => part.trim().split("="))
-    .find(([key]) => key === name)?.[1];
+  if (header === undefined) return undefined;
+  for (const part of header.split(";")) {
+    const [key, value] = part.trim().split("=");
+    if (key === name) return value;
+  }
+  return undefined;
 }
 
 export function attachRealtime(server: HttpServer): Realtime {

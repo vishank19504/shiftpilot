@@ -179,10 +179,12 @@ def answer(question: PolicyQuestion) -> PolicyAnswer:
         load_handbook()
     hits = _index.search(question.question)  # type: ignore[union-attr]
     scores = [round(score, 3) for _, score in hits]
-    if not hits or max(score for _, score in hits) < MIN_SCORE:
+    evidence = max((score for _, score in hits), default=0.0)
+    if not hits or evidence < MIN_SCORE:
         return PolicyAnswer(status="not_found", retrievedScores=scores,
                             answer="I couldn't find that in the handbook. Please ask your manager.")
-    relevant = [hits[0], *[(s, score) for s, score in hits[1:] if score >= MIN_SCORE]]
+    relevant = [hits[0]]
+    relevant.extend((section, score) for section, score in hits[1:] if score >= MIN_SCORE)
 
     live = _answer_live(question.question, relevant)
     if live is not None:
@@ -190,10 +192,14 @@ def answer(question: PolicyQuestion) -> PolicyAnswer:
         return live
 
     best, best_score = relevant[0]
-    used = [best] + [sec for sec, score in relevant[1:2] if score >= TIE_RATIO * best_score]
+    used = [best]
+    if len(relevant) > 1:
+        runner_up, score = relevant[1]
+        if score >= TIE_RATIO * best_score:
+            used.append(runner_up)
     keep = 2 if len(used) == 1 else 1
-    text = " ".join(_best_sentences(question.question, sec.text, keep=keep) for sec in used)
-    if not _grounded(question.question, text, max(score for _, score in hits)):
+    text = " ".join(_best_sentences(question.question, section.text, keep=keep) for section in used)
+    if not _grounded(question.question, text, evidence):
         return PolicyAnswer(status="not_found", retrievedScores=scores,
                             answer="I couldn't find that in the handbook. Please ask your manager.")
     return PolicyAnswer(status="answered", answer=text,

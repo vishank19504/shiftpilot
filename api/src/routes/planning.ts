@@ -10,7 +10,7 @@ import type { Availability } from "../types.js";
 
 const Slot = z
   .object({ day: z.number().int().min(0).max(6), startMin: z.number().int().min(0).max(1440), endMin: z.number().int().min(0).max(1440) })
-  .refine((s) => s.endMin > s.startMin, "A time slot must end after it starts");
+  .refine((slot) => slot.endMin > slot.startMin, "A time slot must end after it starts");
 
 const AvailabilityBody = z.object({
   weekStart: z.string().refine(isMonday, "weekStart must be a Monday (YYYY-MM-DD)"),
@@ -27,7 +27,7 @@ const TemplateBody = z.object({
   staffNeeded: z.number().int().min(1).max(10),
   requiredCert: z.string().nullable().default(null),
   tags: z.array(z.string()).default([]),
-}).refine((t) => t.endMin > t.startMin, "A shift must end after it starts");
+}).refine((template) => template.endMin > template.startMin, "A shift must end after it starts");
 
 export function planningRoutes(ctx: AppContext) {
   const router = Router();
@@ -35,18 +35,20 @@ export function planningRoutes(ctx: AppContext) {
 
   router.get("/availability/me", asyncRoute(async (req, res) => {
     const weekStart = weekFromQuery(req.query.week);
-    const row = await ctx.db.availability.findOne({ _id: `${req.user!.id}:${weekStart}` });
-    res.json(row ?? { userId: req.user!.id, weekStart, slots: [], preferred: [] });
+    const userId = req.user!.id;
+    const availability = await ctx.db.availability.findOne({ _id: `${userId}:${weekStart}` });
+    res.json(availability ?? { userId, weekStart, slots: [], preferred: [] });
   }));
 
   router.put("/availability/me", asyncRoute(async (req, res) => {
     const body = AvailabilityBody.parse(req.body);
-    const id = `${req.user!.id}:${body.weekStart}`;
-    const doc = { _id: id, userId: req.user!.id, ...body, updatedAt: new Date().toISOString() };
+    const user = req.user!;
+    const id = `${user.id}:${body.weekStart}`;
+    const doc = { _id: id, userId: user.id, ...body, updatedAt: new Date().toISOString() };
     const existing = await ctx.db.availability.findOne({ _id: id });
     if (existing) await ctx.db.availability.updateOne({ _id: id }, { $set: doc });
     else await ctx.db.availability.insertOne(doc);
-    await ctx.audit(req.user!, "availability.update", "availability", id, `${req.user!.name} updated availability for ${body.weekStart}`);
+    await ctx.audit(user, "availability.update", "availability", id, `${user.name} updated availability for ${body.weekStart}`);
     res.json(doc);
   }));
 
@@ -55,10 +57,11 @@ export function planningRoutes(ctx: AppContext) {
     const locationId = String(req.query.locationId ?? "");
     assertCanManage(req.user, locationId);
     const team = await ctx.db.users.find({ locationIds: locationId, role: "worker" });
-    const rows = await ctx.db.availability.find({ userId: { $in: team.map((u) => u._id) }, weekStart });
+    const userIds = team.map((user) => user._id);
+    const availability = await ctx.db.availability.find({ userId: { $in: userIds }, weekStart });
     const byUser = new Map<string, Availability>();
-    for (const row of rows) {
-      if (!byUser.has(row.userId)) byUser.set(row.userId, row);
+    for (const entry of availability) {
+      if (!byUser.has(entry.userId)) byUser.set(entry.userId, entry);
     }
     res.json(team.map((user) => ({
       userId: user._id,

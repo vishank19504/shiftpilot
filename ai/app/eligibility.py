@@ -58,9 +58,10 @@ def is_available(worker: Worker, shift: Shift) -> bool:
 
 def blocked_by_rule(worker: Worker, shift: Shift, rules: list[RuleSpec]) -> bool:
     for rule in rules:
-        if isinstance(rule, UnavailableRule) and rule.userId == worker.id:
-            if shift.day in rule.days and shift.startMin < rule.endMin and rule.startMin < shift.endMin:
-                return True
+        if not isinstance(rule, UnavailableRule) or rule.userId != worker.id:
+            continue
+        if shift.day in rule.days and shift.startMin < rule.endMin and rule.startMin < shift.endMin:
+            return True
     return False
 
 

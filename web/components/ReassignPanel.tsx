@@ -39,8 +39,12 @@ export function ReassignPanel({ shift, onClose, onSaved }: { shift: Shift; onClo
     }
   }
 
-  const eligible = candidates?.filter((result) => result.eligible) ?? [];
-  const blocked = candidates?.filter((result) => !result.eligible) ?? [];
+  const eligible: Candidate[] = [];
+  const blocked: Candidate[] = [];
+  for (const candidate of candidates ?? []) {
+    if (candidate.eligible) eligible.push(candidate);
+    else blocked.push(candidate);
+  }
 
   return (
     <div className="fixed inset-0 z-40 flex justify-end bg-ink-900/30" onClick={onClose}>
@@ -56,7 +60,7 @@ export function ReassignPanel({ shift, onClose, onSaved }: { shift: Shift; onClo
           </div>
           <div className="mt-3 flex flex-wrap gap-1.5">
             {shift.requiredCert && <Badge color="purple">Needs {shift.requiredCert}</Badge>}
-            {shift.tags.map((t) => <Badge key={t}>{t}</Badge>)}
+            {shift.tags.map((tag) => <Badge key={tag}>{tag}</Badge>)}
           </div>
           {shift.unfilledReason && !shift.assignedUserId && (
             <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">Why it&apos;s unfilled: {shift.unfilledReason}</p>

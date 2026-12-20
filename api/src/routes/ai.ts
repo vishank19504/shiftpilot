@@ -28,7 +28,8 @@ export function aiRoutes(ctx: AppContext) {
     const { locationId, text } = RuleText.parse(req.body);
     assertCanManage(req.user, locationId);
     const team = await ctx.db.users.find({ locationIds: locationId, role: "worker" });
-    res.json(await ctx.ai.post("/rules/parse", { text, roster: team.map((u) => ({ id: u._id, name: u.name })) }));
+    const roster = team.map((worker) => ({ id: worker._id, name: worker.name }));
+    res.json(await ctx.ai.post("/rules/parse", { text, roster }));
   }));
 
   router.post("/rules", requireRole("manager", "admin"), asyncRoute(async (req, res) => {
@@ -36,15 +37,23 @@ export function aiRoutes(ctx: AppContext) {
     assertCanManage(req.user, body.locationId);
     // Re-parse server-side so a client can't save a spec the parser didn't produce.
     const team = await ctx.db.users.find({ locationIds: body.locationId, role: "worker" });
-    const check = await ctx.ai.post<{ status: string; spec: RuleSpec | null }>("/rules/parse", {
-      text: body.text, roster: team.map((u) => ({ id: u._id, name: u.name })),
-    });
+    const roster = team.map((worker) => ({ id: worker._id, name: worker.name }));
+    const check = await ctx.ai.post<{ status: string; spec: RuleSpec | null }>(
+      "/rules/parse",
+      { text: body.text, roster },
+    );
     if (check.status !== "parsed" || JSON.stringify(check.spec) !== JSON.stringify(body.spec)) {
       throw conflict("That rule no longer parses the same way. Preview it again before saving.");
     }
     const rule = {
-      _id: randomUUID(), locationId: body.locationId, text: body.text, spec: body.spec as RuleSpec,
-      readback: body.readback, status: "confirmed" as const, createdBy: req.user!.id, createdAt: new Date().toISOString(),
+      _id: randomUUID(),
+      locationId: body.locationId,
+      text: body.text,
+      spec: body.spec as RuleSpec,
+      readback: body.readback,
+      status: "confirmed" as const,
+      createdBy: req.user!.id,
+      createdAt: new Date().toISOString(),
     };
     await ctx.db.rules.insertOne(rule);
     await ctx.audit(req.user!, "rule.create", "rule", rule._id, `Added rule: ${rule.readback}`);
@@ -106,7 +115,8 @@ export function aiRoutes(ctx: AppContext) {
     const schedule = (await ctx.db.schedules.findOne({ locationId: run.locationId, weekStart: run.weekStart }))!;
     let week = await ctx.db.shifts.find({ scheduleId: schedule._id });
     const contextFor = await rulesContext(ctx, run.locationId, run.weekStart);
-    const workers = new Map((await ctx.db.users.find({ locationIds: run.locationId })).map((u) => [u._id, u]));
+    const team = await ctx.db.users.find({ locationIds: run.locationId });
+    const workers = new Map(team.map((worker) => [worker._id, worker]));
 
     for (const change of run.changes as CopilotChange[]) {
       const shift = week.find((s) => s._id === change.shiftId);
@@ -128,7 +138,7 @@ export function aiRoutes(ctx: AppContext) {
       );
       if (!claimed) throw conflict("This proposal was already handled.");
       try {
-        await applySteps(ctx, run.changes.map((c) => ({ shiftId: c.shiftId, fromUserId: c.fromUserId, toUserId: c.toUserId })));
+        await applySteps(ctx, run.changes);
       } catch (err) {
         await ctx.db.agentRuns.updateOne({ _id: run._id, status: "approved" }, { $set: { status: "proposed", applied: [] } });
         throw err;

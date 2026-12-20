@@ -30,6 +30,10 @@ export function useLive(events: string[], onEvent: (event: string, payload: unkn
       connection.on(event, listener);
       return [event, listener] as const;
     });
-    return () => listeners.forEach(([event, listener]) => connection.off(event, listener));
+    return () => {
+      for (const [event, listener] of listeners) {
+        connection.off(event, listener);
+      }
+    };
   }, [key]);
 }

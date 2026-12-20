@@ -51,12 +51,13 @@ function Rules() {
 
   async function parse(e?: FormEvent, example?: string) {
     e?.preventDefault();
-    const t = (example ?? text).trim();
-    if (!t) return;
-    setText(t);
+    const draft = (example ?? text).trim();
+    if (!draft) return;
+    setText(draft);
     setBusy("parse");
     try {
-      setPreview({ ...(await api.post<Parsed>("/rules/parse", { locationId, text: t })), text: t });
+      const parsed = await api.post<Parsed>("/rules/parse", { locationId, text: draft });
+      setPreview({ ...parsed, text: draft });
     } catch (err) {
       toast(errorText(err), "error");
     } finally {

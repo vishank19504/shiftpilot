@@ -19,9 +19,9 @@ export interface AiClient {
 
 export function httpAiClient(baseUrl = config.aiUrl, token = config.aiToken): AiClient {
   async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-    let res: Response;
+    let response: Response;
     try {
-      res = await fetch(`${baseUrl}${path}`, {
+      response = await fetch(`${baseUrl}${path}`, {
         method,
         headers: { "content-type": "application/json", ...(token ? { "x-internal-token": token } : {}) },
         body: body === undefined ? undefined : JSON.stringify(body),
@@ -31,12 +31,12 @@ export function httpAiClient(baseUrl = config.aiUrl, token = config.aiToken): Ai
       logger.warn({ err, path }, "AI service unreachable");
       throw new HttpError(502, "The AI service is not reachable right now. Try again in a moment.");
     }
-    if (!res.ok) {
-      const text = await res.text();
-      logger.warn({ status: res.status, path, text: text.slice(0, 300) }, "AI service error");
+    if (!response.ok) {
+      const text = await response.text();
+      logger.warn({ status: response.status, path, text: text.slice(0, 300) }, "AI service error");
       throw new HttpError(502, "The AI service returned an error.");
     }
-    return (await res.json()) as T;
+    return (await response.json()) as T;
   }
   return { post: (path, body) => call("POST", path, body), get: (path) => call("GET", path) };
 }
@@ -70,13 +70,13 @@ export function createContext(db: Database, realtime: Realtime = silentRealtime,
       });
     },
     async notify(userIds, title, body) {
-      const unique = [...new Set(userIds)];
-      for (const userId of unique) {
+      const recipients = [...new Set(userIds)];
+      for (const userId of recipients) {
         const note = { _id: randomUUID(), userId, title, body, read: false, createdAt: new Date().toISOString() };
         await db.notifications.insertOne(note);
         realtime.toUser(userId, "notification", note);
       }
-      await sendEmails(db, unique, title, body);
+      await sendEmails(db, recipients, title, body);
     },
   };
 }

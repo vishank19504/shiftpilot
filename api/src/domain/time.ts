@@ -3,9 +3,9 @@ import { config } from "../config.js";
 export const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 export function formatTime(minutes: number): string {
-  const hh = String(Math.floor(minutes / 60)).padStart(2, "0");
-  const mm = String(minutes % 60).padStart(2, "0");
-  return `${hh}:${mm}`;
+  const hour = String(Math.floor(minutes / 60)).padStart(2, "0");
+  const minute = String(minutes % 60).padStart(2, "0");
+  return `${hour}:${minute}`;
 }
 
 export function formatRange(start: number, end: number): string {
@@ -32,14 +32,14 @@ export function today(now: Date = new Date()): string {
 
 export function minutesNow(now: Date = new Date()): number {
   clockFormat ??= new Intl.DateTimeFormat("en-GB", { timeZone: config.timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  const parts = clockFormat.format(now).split(":");
-  return Number(parts[0]) * 60 + Number(parts[1]);
+  const [hour, minute] = clockFormat.format(now).split(":");
+  return Number(hour) * 60 + Number(minute);
 }
 
 export function addDays(date: string, days: number): string {
-  const d = new Date(`${date}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
+  const day = new Date(`${date}T12:00:00Z`);
+  day.setUTCDate(day.getUTCDate() + days);
+  return day.toISOString().slice(0, 10);
 }
 
 export function dayOfWeek(date: string): number {
@@ -55,6 +55,6 @@ export function isMonday(date: string): boolean {
 }
 
 export function hasStarted(shift: { date: string; startMin: number }, now: Date = new Date()): boolean {
-  const t = today(now);
-  return shift.date < t || (shift.date === t && shift.startMin <= minutesNow(now));
+  const date = today(now);
+  return shift.date < date || (shift.date === date && shift.startMin <= minutesNow(now));
 }

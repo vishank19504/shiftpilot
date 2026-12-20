@@ -13,8 +13,8 @@ export function fmtTime(minutes: number): string {
 export const fmtRange = (start: number, end: number) => `${fmtTime(start)}–${fmtTime(end)}`;
 
 export function hours(minutes: number): string {
-  const h = minutes / 60;
-  return `${Number.isInteger(h) ? h : h.toFixed(1)}h`;
+  const total = minutes / 60;
+  return `${Number.isInteger(total) ? total : total.toFixed(1)}h`;
 }
 
 export function addDays(date: string, days: number): string {

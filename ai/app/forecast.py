@@ -109,16 +109,22 @@ def synthetic_history(location_id: str, seed: int, n_weeks: int = 16) -> pd.Data
 
 
 def _features(df: pd.DataFrame, history: pd.DataFrame) -> pd.DataFrame:
-    lookup = history.set_index(["week", "dow", "hour"])["count"]
-    out = pd.DataFrame({"dow": df["dow"], "hour": df["hour"]})
+    counts = history.set_index(["week", "dow", "hour"])["count"]
+    features = df[["dow", "hour"]].copy()
     for week_type in WEEK_TYPES:
-        out[f"is_{week_type}"] = (df["week_type"] == week_type).astype(int)
-    out["lag_week"] = [lookup.get((w - 1, d, h), np.nan) for w, d, h in zip(df["week"], df["dow"], df["hour"])]
-    out["mean_3_weeks"] = [
-        np.nanmean([lookup.get((w - k, d, h), np.nan) for k in (1, 2, 3)]) if w >= 1 else np.nan
-        for w, d, h in zip(df["week"], df["dow"], df["hour"])
-    ]
-    return out
+        features[f"is_{week_type}"] = (df["week_type"] == week_type).astype(int)
+
+    slots = list(zip(df["week"], df["dow"], df["hour"]))
+    features["lag_week"] = [counts.get((week - 1, day, hour), np.nan) for week, day, hour in slots]
+    recent_means = []
+    for week, day, hour in slots:
+        if week >= 1:
+            recent = [counts.get((week - offset, day, hour), np.nan) for offset in (1, 2, 3)]
+            recent_means.append(np.nanmean(recent))
+        else:
+            recent_means.append(np.nan)
+    features["mean_3_weeks"] = recent_means
+    return features
 
 
 def _mape(actual: np.ndarray, predicted: np.ndarray) -> float:

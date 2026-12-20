@@ -104,9 +104,16 @@ export function scheduleRoutes(ctx: AppContext) {
       if (closed) await ctx.notify([swap.requesterId], "Swap closed", `Your manager reassigned ${describeShift(shift)}, so your swap request was closed.`);
     }
     if (stale.length) ctx.realtime.toLocation(shift.locationId, "swap:updated", {});
-    const nameOf = async (id: string | null) => (id ? (await ctx.db.users.findOne({ _id: id }))?.name ?? "someone" : "unfilled");
+    async function nameOf(id: string | null) {
+      if (!id) return "unfilled";
+      const worker = await ctx.db.users.findOne({ _id: id });
+      return worker?.name ?? "someone";
+    }
+    const description = describeShift(shift);
+    const previousName = await nameOf(shift.assignedUserId);
+    const assignedName = await nameOf(assignedUserId);
     await ctx.audit(req.user!, "shift.reassign", "shift", shift._id,
-      `${describeShift(shift)} (${shift.date}): ${await nameOf(shift.assignedUserId)} → ${await nameOf(assignedUserId)}`, shift, updated);
+      `${description} (${shift.date}): ${previousName} → ${assignedName}`, shift, updated);
     if (schedule.status === "published") {
       const affected = [shift.assignedUserId, assignedUserId].filter((x): x is string => Boolean(x));
       await ctx.notify(affected, "Your schedule changed", `${describeShift(shift)} on ${shift.date} was reassigned by your manager.`);
@@ -125,13 +132,20 @@ export function scheduleRoutes(ctx: AppContext) {
     const contextFor = await rulesContext(ctx, shift.locationId, schedule.weekStart);
     const team = await teamFor(ctx, shift.locationId);
     const minutes = minutesByUser(freed);
-    const rows = team.map((u) => {
-      const check = checkEligibility(shift, u, contextFor(u, freed));
-      return { id: u._id, name: u.name, minutes: minutes.get(u._id) ?? 0, maxWeeklyMinutes: u.maxWeeklyMinutes,
-        current: u._id === shift.assignedUserId, eligible: check.ok, reason: check.ok ? null : check.reason };
+    const candidates = team.map((worker) => {
+      const check = checkEligibility(shift, worker, contextFor(worker, freed));
+      return {
+        id: worker._id,
+        name: worker.name,
+        minutes: minutes.get(worker._id) ?? 0,
+        maxWeeklyMinutes: worker.maxWeeklyMinutes,
+        current: worker._id === shift.assignedUserId,
+        eligible: check.ok,
+        reason: check.ok ? null : check.reason,
+      };
     });
-    rows.sort((a, b) => Number(b.eligible) - Number(a.eligible) || a.minutes - b.minutes);
-    res.json({ shift: { ...shift, description: describeShift(shift) }, candidates: rows });
+    candidates.sort((a, b) => Number(b.eligible) - Number(a.eligible) || a.minutes - b.minutes);
+    res.json({ shift: { ...shift, description: describeShift(shift) }, candidates });
   }));
 
   router.get("/me/shifts", asyncRoute(async (req, res) => {

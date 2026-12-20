@@ -65,7 +65,7 @@ function MyWeek() {
   }
 
   const published = Boolean(team?.schedule);
-  const eligibleOpen = open.filter((shift) => shift.eligible);
+  const eligibleOpenCount = open.filter((shift) => shift.eligible).length;
 
   return (
     <>
@@ -85,7 +85,7 @@ function MyWeek() {
               <p className="mt-1.5 text-2xl font-semibold text-ink-900">{hours(mine.minutes)} <span className="text-sm font-normal text-ink-500">of {hours(mine.maxWeeklyMinutes)}</span></p>
               <div className="mt-2"><ProgressBar value={mine.minutes} max={mine.maxWeeklyMinutes} /></div>
             </Card>
-            <StatCard label="Open shifts for you" value={eligibleOpen.length} hint="Unfilled shifts you're allowed to take" tone={eligibleOpen.length ? "good" : "default"} />
+            <StatCard label="Open shifts for you" value={eligibleOpenCount} hint="Unfilled shifts you're allowed to take" tone={eligibleOpenCount ? "good" : "default"} />
           </div>
 
           <div className="mb-4 flex gap-1 border-b border-ink-100">
@@ -119,7 +119,7 @@ function MyWeek() {
                       </div>
                       <div className="hidden flex-wrap justify-end gap-1 sm:flex">
                         {shift.requiredCert && <Badge color="purple">{shift.requiredCert}</Badge>}
-                        {shift.tags.map((weekView) => <Badge key={weekView}>{weekView}</Badge>)}
+                        {shift.tags.map((tag) => <Badge key={tag}>{tag}</Badge>)}
                         {shift.started && <Badge color="gray">done</Badge>}
                       </div>
                     </li>

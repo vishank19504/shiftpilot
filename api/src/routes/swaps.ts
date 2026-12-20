@@ -17,9 +17,9 @@ const Create = z.object({ shiftId: z.string(), message: z.string().max(500).opti
 const ChainChoice = z.object({ optionIndex: z.number().int().min(0) });
 const Deny = z.object({ reason: z.string().max(300).optional() });
 
-async function names(ctx: AppContext, ids: (string | null)[]) {
-  const users = await ctx.db.users.find({ _id: { $in: ids.filter((x): x is string => Boolean(x)) } });
-  return new Map(users.map((u) => [u._id, u.name]));
+async function namesById(ctx: AppContext, ids: (string | null)[]) {
+  const users = await ctx.db.users.find({ _id: { $in: ids.filter((id): id is string => Boolean(id)) } });
+  return new Map(users.map((user) => [user._id, user.name]));
 }
 
 async function loadWeekFor(ctx: AppContext, shift: Shift) {
@@ -27,15 +27,16 @@ async function loadWeekFor(ctx: AppContext, shift: Shift) {
   const week = await ctx.db.shifts.find({ scheduleId: shift.scheduleId });
   const contextFor = await rulesContext(ctx, shift.locationId, schedule.weekStart);
   const workers = await ctx.db.users.find({ locationIds: shift.locationId });
-  return { schedule, week, contextFor, workers };
+  return { week, contextFor, workers };
 }
 
 async function transition(ctx: AppContext, swap: SwapRequest, event: SwapEvent, by: SessionUser, extra: Partial<SwapRequest> = {}, note?: string) {
-  const to = nextState(swap.status, event);
+  const status = nextState(swap.status, event);
   const now = new Date().toISOString();
+  const history = { at: now, by: by.name, from: swap.status, to: status, note };
   const updated = await ctx.db.swaps.findOneAndUpdate(
     { _id: swap._id, status: swap.status },
-    { $set: { ...extra, status: to, updatedAt: now }, $push: { history: { at: now, by: by.name, from: swap.status, to, note } } },
+    { $set: { ...extra, status, updatedAt: now }, $push: { history } },
   );
   if (!updated) throw conflict("This swap changed a moment ago. Refresh to see its latest status.");
   return updated;
@@ -43,23 +44,31 @@ async function transition(ctx: AppContext, swap: SwapRequest, event: SwapEvent, 
 
 export async function swapView(ctx: AppContext, swap: SwapRequest, viewer?: User) {
   const shift = await ctx.db.shifts.findOne({ _id: swap.shiftId });
-  const people = await names(ctx, [swap.requesterId, swap.takerId, ...swap.steps.flatMap((s) => [s.fromUserId, s.toUserId])]);
-  const stepShifts = await ctx.db.shifts.find({ _id: { $in: swap.steps.map((s) => s.shiftId) } });
+  const participantIds = swap.steps.flatMap((step) => [step.fromUserId, step.toUserId]);
+  const people = await namesById(ctx, [swap.requesterId, swap.takerId, ...participantIds]);
+  const stepIds = swap.steps.map((step) => step.shiftId);
+  const stepShifts = await ctx.db.shifts.find({ _id: { $in: stepIds } });
+  const shiftsById = new Map(stepShifts.map((item) => [item._id, item]));
   const view = {
     ...swap,
     shift: shift ? { ...shift, description: describeShift(shift) } : null,
     requesterName: people.get(swap.requesterId) ?? "Unknown",
     takerName: swap.takerId ? people.get(swap.takerId) ?? "Unknown" : null,
-    steps: swap.steps.map((s) => {
-      const st = stepShifts.find((x) => x._id === s.shiftId);
-      return { ...s, fromName: s.fromUserId ? people.get(s.fromUserId) ?? null : null, toName: people.get(s.toUserId) ?? "Unknown",
-        shiftDescription: st ? `${describeShift(st)} (${st.date})` : "" };
+    steps: swap.steps.map((step) => {
+      const shift = shiftsById.get(step.shiftId);
+      return {
+        ...step,
+        fromName: step.fromUserId ? people.get(step.fromUserId) ?? null : null,
+        toName: people.get(step.toUserId) ?? "Unknown",
+        shiftDescription: shift ? `${describeShift(shift)} (${shift.date})` : "",
+      };
     }),
     eligibleForMe: null as null | { ok: boolean; reason: string | null },
   };
   if (viewer && shift && swap.status === "open" && viewer._id !== swap.requesterId) {
     const { week, contextFor } = await loadWeekFor(ctx, shift);
-    const check = checkEligibility(shift, viewer, contextFor(viewer, withChanges(week, [{ shiftId: shift._id, toUserId: null }])));
+    const withoutShift = withChanges(week, [{ shiftId: shift._id, toUserId: null }]);
+    const check = checkEligibility(shift, viewer, contextFor(viewer, withoutShift));
     view.eligibleForMe = { ok: check.ok, reason: check.ok ? null : check.reason };
   }
   return view;
@@ -75,6 +84,7 @@ export async function expireSwaps(ctx: AppContext) {
         await transition(ctx, swap, "expire", system, {}, "The shift started before the swap was completed");
         await ctx.notify([swap.requesterId], "Swap expired", `Your swap for ${describeShift(shift)} expired because the shift started.`);
       } catch {
+        // The swap may have changed since the expiry scan.
       }
     }
   }
@@ -129,7 +139,7 @@ export function swapRoutes(ctx: AppContext) {
   router.get("/swaps", asyncRoute(async (req, res) => {
     const scope = String(req.query.scope ?? "mine");
     const me = (await ctx.db.users.findOne({ _id: req.user!.id }))!;
-    let rows: SwapRequest[] = [];
+    let rows: SwapRequest[];
     if (scope === "mine") {
       const all = await ctx.db.swaps.find({ locationId: { $in: me.locationIds } }, { sort: { createdAt: -1 } });
       rows = all.filter((s) => s.requesterId === me._id || s.takerId === me._id || s.steps.some((st) => st.toUserId === me._id));
@@ -160,12 +170,15 @@ export function swapRoutes(ctx: AppContext) {
       kind: o.kind,
       shape: o.shape ?? null,
       people: new Set(o.moves.flatMap((m) => [m.fromUserId, m.toUserId])).size,
-      moves: o.moves.map((m) => ({
-        ...m,
-        fromName: m.fromUserId ? people.get(m.fromUserId) : null,
-        toName: people.get(m.toUserId),
-        shiftDescription: `${describeShift(shifts.get(m.shiftId)!)} (${shifts.get(m.shiftId)!.date})`,
-      })),
+      moves: o.moves.map((move) => {
+        const shift = shifts.get(move.shiftId)!;
+        return {
+          ...move,
+          fromName: move.fromUserId ? people.get(move.fromUserId) : null,
+          toName: people.get(move.toUserId),
+          shiftDescription: `${describeShift(shift)} (${shift.date})`,
+        };
+      }),
     })));
   }));
 
@@ -179,7 +192,8 @@ export function swapRoutes(ctx: AppContext) {
     if (hasStarted(shift)) throw conflict("This shift has already started.");
     const me = (await ctx.db.users.findOne({ _id: req.user!.id }))!;
     const { week, contextFor } = await loadWeekFor(ctx, shift);
-    const check = checkEligibility(shift, me, contextFor(me, withChanges(week, [{ shiftId: shift._id, toUserId: null }])));
+    const withoutShift = withChanges(week, [{ shiftId: shift._id, toUserId: null }]);
+    const check = checkEligibility(shift, me, contextFor(me, withoutShift));
     if (!check.ok) throw conflict(`You can't take this shift: ${check.reason}.`, check);
 
     const step = { shiftId: shift._id, fromUserId: swap.requesterId, toUserId: me._id };
@@ -228,8 +242,7 @@ export function swapRoutes(ctx: AppContext) {
     if (!isValidSequence(swap.steps as Move[], workers, week, contextFor)) {
       throw conflict("This swap would now break a scheduling rule (hours, overlap or availability).");
     }
-    // Claim the approval first (so a cancel or a second approval can't slip in),
-    // then move the shifts. If the moves fail, put the swap back as it was.
+    // Claim the swap before changing shifts to prevent concurrent approvals or cancellations.
     const approved = await ctx.db.transaction(async () => {
       const claimed = await transition(ctx, swap, "approve", req.user!, {}, `Approved by ${req.user!.name}`);
       try {
@@ -278,17 +291,16 @@ export function swapRoutes(ctx: AppContext) {
   return router;
 }
 
-// Compare against the old owner on every move and undo earlier moves if one fails.
-// Replica-set transactions apply the entire swap as a unit.
+// Restore earlier moves if a later move fails on a standalone database.
 export async function applySteps(ctx: AppContext, moves: Move[]) {
-  const done: Move[] = [];
+  const applied: Move[] = [];
   for (const move of moves) {
-    const ok = await ctx.db.shifts.findOneAndUpdate(
+    const updated = await ctx.db.shifts.findOneAndUpdate(
       { _id: move.shiftId, assignedUserId: move.fromUserId },
       { $set: { assignedUserId: move.toUserId }, $inc: { version: 1 } },
     );
-    if (!ok) {
-      for (const undo of done.reverse()) {
+    if (!updated) {
+      for (const undo of applied.reverse()) {
         await ctx.db.shifts.updateOne(
           { _id: undo.shiftId, assignedUserId: undo.toUserId },
           { $set: { assignedUserId: undo.fromUserId }, $inc: { version: 1 } },
@@ -296,7 +308,7 @@ export async function applySteps(ctx: AppContext, moves: Move[]) {
       }
       throw conflict("The schedule changed while applying this swap. Nothing was changed.");
     }
-    done.push(move);
+    applied.push(move);
   }
 }
 

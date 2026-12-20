@@ -57,11 +57,11 @@ export function AppShell({ children, role }: { children: ReactNode; role?: Role 
 
   async function toggleNotes() {
     setOpen(!open);
-    if (!open) {
-      setNotes(await api.get<Notification[]>("/notifications"));
-      await api.post("/notifications/read");
-      refresh();
-    }
+    if (open) return;
+    const notifications = await api.get<Notification[]>("/notifications");
+    setNotes(notifications);
+    await api.post("/notifications/read");
+    refresh();
   }
 
   return (

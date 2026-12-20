@@ -64,10 +64,25 @@ function SwapQueue() {
     }
   }
 
+  async function deny(swapId: string) {
+    await act(
+      `deny:${swapId}`,
+      () => api.post(`/swaps/${swapId}/deny`, { reason: reason || undefined }),
+      "Swap denied",
+    );
+    setDenyFor(null);
+    setReason("");
+  }
+
   if (!swaps) return <Spinner />;
-  const pending = swaps.filter((s) => s.status === "pending_approval");
-  const open = swaps.filter((s) => s.status === "open" || s.status === "accepted");
-  const done = swaps.filter((s) => !["pending_approval", "open", "accepted"].includes(s.status));
+  const pending: Swap[] = [];
+  const open: Swap[] = [];
+  const done: Swap[] = [];
+  for (const swap of swaps) {
+    if (swap.status === "pending_approval") pending.push(swap);
+    else if (swap.status === "open" || swap.status === "accepted") open.push(swap);
+    else done.push(swap);
+  }
 
   return (
     <>
@@ -84,7 +99,7 @@ function SwapQueue() {
                 <>
                   <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason (optional, shown to the worker)" className="min-w-64 flex-1" />
                   <Button variant="danger" busy={busy === `deny:${s._id}`}
-                    onClick={() => act(`deny:${s._id}`, () => api.post(`/swaps/${s._id}/deny`, { reason: reason || undefined }), "Swap denied").then(() => { setDenyFor(null); setReason(""); })}>Confirm deny</Button>
+                    onClick={() => deny(s._id)}>Confirm deny</Button>
                   <Button variant="ghost" onClick={() => setDenyFor(null)}>Cancel</Button>
                 </>
               ) : (

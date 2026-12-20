@@ -41,11 +41,11 @@ def find_days(text: str, today: Optional[date] = None) -> list[int]:
         word = m.group().removesuffix("'s")
         if word in DAY_WORDS:
             hits.append((m.start(), DAY_WORDS[word]))
-    # A day the person calls theirs ("my thursday dinner") outranks other days in
-    # the message ("swap a weekend shift for my thursday dinner").
-    mine = {pos for pos, _ in hits if re.search(r"\bmy\s+$", lowered[max(0, pos - 4):pos])}
+    # In a trade, put "my Thursday shift" ahead of the shift the worker wants.
+    owned_positions = {pos for pos, _ in hits if re.search(r"\bmy\s+$", lowered[max(0, pos - 4):pos])}
+    hits.sort(key=lambda hit: (hit[0] not in owned_positions, hit[0]))
     ordered: list[int] = []
-    for _, day in sorted(hits, key=lambda h: (h[0] not in mine, h[0])):
+    for _, day in hits:
         if day not in ordered:
             ordered.append(day)
     return ordered
@@ -59,14 +59,14 @@ def to_number(token: str) -> Optional[int]:
 
 
 def _clock(hour: str, minute: Optional[str], suffix: Optional[str]) -> tuple[int, Optional[str]]:
-    h = int(hour) % 24
-    m = int(minute) if minute else 0
+    hours = int(hour) % 24
+    minutes = int(minute) if minute else 0
     suffix = suffix.replace(".", "") if suffix else None
-    if suffix == "pm" and h < 12:
-        h += 12
-    if suffix == "am" and h == 12:
-        h = 0
-    return h * 60 + m, suffix
+    if suffix == "pm" and hours < 12:
+        hours += 12
+    elif suffix == "am" and hours == 12:
+        hours = 0
+    return hours * 60 + minutes, suffix
 
 
 def find_time_range(text: str, evening_hint: bool = False) -> Optional[tuple[int, int]]:
@@ -75,11 +75,12 @@ def find_time_range(text: str, evening_hint: bool = False) -> Optional[tuple[int
     match = RANGE_RE.search(text.lower())
     if not match:
         return None
-    start, s_suffix = _clock(match.group(1), match.group(2), match.group(3))
-    end, e_suffix = _clock(match.group(4), match.group(5), match.group(6))
-    if s_suffix is None and e_suffix == "pm" and start < 12 * 60 and start + 12 * 60 < end + 1:
+    start_hour, start_minute, start_marker, end_hour, end_minute, end_marker = match.groups()
+    start, start_suffix = _clock(start_hour, start_minute, start_marker)
+    end, end_suffix = _clock(end_hour, end_minute, end_marker)
+    if start_suffix is None and end_suffix == "pm" and start < 12 * 60 and start + 12 * 60 <= end:
         start += 12 * 60
-    if s_suffix is None and e_suffix is None:
+    if start_suffix is None and end_suffix is None:
         if start < 7 * 60 or (evening_hint and start < 12 * 60):
             start += 12 * 60
             end += 12 * 60 if end < 12 * 60 else 0
@@ -91,12 +92,13 @@ def find_time_range(text: str, evening_hint: bool = False) -> Optional[tuple[int
 
 
 def find_single_time(text: str) -> Optional[int]:
-    named = re.search(r"\b(noon|midday|midnight)\b", text.lower())
+    text = text.lower()
+    named = re.search(r"\b(noon|midday|midnight)\b", text)
     if named:
         return 720 if named.group(1) in ("noon", "midday") else 1440
-    match = SINGLE_RE.search(text.lower())
+    match = SINGLE_RE.search(text)
     if not match:
-        bare = re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", text.lower())
+        bare = re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", text)
         if not bare:
             return None
         minutes, _ = _clock(bare.group(1), bare.group(2), bare.group(3))
@@ -110,7 +112,7 @@ def find_single_time(text: str) -> Optional[int]:
 def match_name(token: str, roster: list[dict]) -> Optional[dict]:
     token = re.sub(r"'s$", "", token.lower().strip(" ,."))
     for person in roster:
-        parts = person["name"].lower().split()
-        if token == person["name"].lower() or token in parts:
+        name = person["name"].lower()
+        if token == name or token in name.split():
             return person
     return None

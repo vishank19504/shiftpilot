@@ -84,20 +84,20 @@ def _parse_offline(req: SwapParseRequest) -> ParsedSwap:
         result.confidence = 0.3
         return result
 
-    candidates = [s for s in req.myShifts if s.day == result.day]
+    candidates = [shift for shift in req.myShifts if shift.day == result.day]
     if time_range:
-        exact = [s for s in candidates if s.startMin == time_range[0] and s.endMin == time_range[1]]
-        overlapping = [s for s in candidates if s.startMin < time_range[1] and time_range[0] < s.endMin]
-        candidates = exact or overlapping
+        start, end = time_range
+        exact = [shift for shift in candidates if (shift.startMin, shift.endMin) == time_range]
+        candidates = exact or [shift for shift in candidates if shift.startMin < end and start < shift.endMin]
     elif part:
-        candidates = [s for s in candidates if part_of_day(s) == part]
+        candidates = [shift for shift in candidates if part_of_day(shift) == part]
 
     if not candidates:
         result.followUp = f"I couldn't find a shift of yours on {DAY_NAMES[result.day]}. Which shift do you mean?"
         result.confidence = 0.3
         return result
     if len(candidates) > 1:
-        options = "; ".join(describe_shift(s) for s in candidates)
+        options = "; ".join(describe_shift(shift) for shift in candidates)
         result.followUp = f"You have more than one shift then ({options}). Which one?"
         result.confidence = 0.5
         return result
