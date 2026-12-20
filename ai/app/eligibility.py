@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .schemas import RuleSpec, Shift, UnavailableRule, Worker
+from .schemas import RuleSpec, Shift, TimeSlot, UnavailableRule, Worker
 
 DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
@@ -45,11 +45,15 @@ def has_cert(worker: Worker, shift: Shift) -> bool:
     return shift.requiredCert is None or shift.requiredCert in worker.certifications
 
 
-def is_available(worker: Worker, shift: Shift) -> bool:
+def _covered_by(shift: Shift, slots: list[TimeSlot]) -> bool:
     return any(
         slot.day == shift.day and slot.startMin <= shift.startMin and shift.endMin <= slot.endMin
-        for slot in worker.availability
+        for slot in slots
     )
+
+
+def is_available(worker: Worker, shift: Shift) -> bool:
+    return _covered_by(shift, worker.availability)
 
 
 def blocked_by_rule(worker: Worker, shift: Shift, rules: list[RuleSpec]) -> bool:
@@ -65,10 +69,7 @@ def is_eligible(worker: Worker, shift: Shift, rules: list[RuleSpec]) -> bool:
 
 
 def is_preferred(worker: Worker, shift: Shift) -> bool:
-    return any(
-        slot.day == shift.day and slot.startMin <= shift.startMin and shift.endMin <= slot.endMin
-        for slot in worker.preferred
-    )
+    return _covered_by(shift, worker.preferred)
 
 
 def part_of_day(shift: Shift) -> str:

@@ -1,15 +1,21 @@
 import { randomUUID } from "node:crypto";
 import type { SessionUser } from "../auth/session.js";
 import { dayNumber, type Context } from "../domain/rules.js";
-import { addDays, describeShift } from "../domain/time.js";
-import { conflict, notFound } from "../errors.js";
-import type { Schedule, Shift, ShiftTemplate, TimeSlot, User } from "../types.js";
+import { addDays, describeShift, isMonday } from "../domain/time.js";
+import { badRequest, conflict, notFound } from "../errors.js";
+import type { Availability, Schedule, Shift, ShiftTemplate, User } from "../types.js";
 import type { AppContext } from "./context.js";
 
 interface SolveResult {
   assignments: { shiftId: string; userId: string }[];
   unfilled: { shiftId: string; reason: string }[];
   stats: Schedule["solverStats"] & { minutesByWorker: Record<string, number> };
+}
+
+export function weekFromQuery(value: unknown): string {
+  const week = String(value ?? "");
+  if (!isMonday(week)) throw badRequest("Pass ?week=YYYY-MM-DD (a Monday).");
+  return week;
 }
 
 export async function teamFor(ctx: AppContext, locationId: string): Promise<User[]> {
@@ -74,14 +80,14 @@ export function expandTemplates(templates: ShiftTemplate[], schedule: Schedule):
   return shifts.sort((a, b) => a.day - b.day || a.startMin - b.startMin || a.seat - b.seat);
 }
 
-export function solverWorker(user: User, slots: TimeSlot[], preferred: TimeSlot[]) {
+export function solverWorker(user: User, windows?: Availability) {
   return {
     id: user._id,
     name: user.name,
     certifications: user.certifications,
     maxWeeklyMinutes: user.maxWeeklyMinutes,
-    availability: slots,
-    preferred,
+    availability: windows?.slots ?? [],
+    preferred: windows?.preferred ?? [],
   };
 }
 
@@ -123,7 +129,7 @@ export async function generateSchedule(ctx: AppContext, actor: SessionUser, loca
   const rules = await ctx.db.rules.find({ locationId });
 
   const result = await ctx.ai.post<SolveResult>("/solve", {
-    workers: team.map((u) => solverWorker(u, availability.get(u._id)?.slots ?? [], availability.get(u._id)?.preferred ?? [])),
+    workers: team.map((user) => solverWorker(user, availability.get(user._id))),
     shifts: shifts.map(solverShift),
     rules: rules.map((r) => r.spec),
     neighborShifts: neighborShiftsFor(await nearbyShifts(ctx, locationId, weekStart), weekStart),

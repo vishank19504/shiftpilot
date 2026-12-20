@@ -24,6 +24,7 @@ from .schemas import (
     MinRestRule,
     NotTogetherRule,
     PreferRule,
+    Shift,
     SolveRequest,
     SolveResult,
     SolveStats,
@@ -158,44 +159,55 @@ def _add_min_rest(model, x, by_worker, shifts, minutes):
 
 def _add_max_consecutive(model, x, by_worker, shifts, rule: MaxConsecutiveRule, neighbors=None):
     neighbors = neighbors or {}
-    for w_id, s_ids in by_worker.items():
-        if rule.appliesTo not in ("everyone", w_id):
+    for worker_id, shift_ids in by_worker.items():
+        if rule.appliesTo not in ("everyone", worker_id):
             continue
-        # Days already worked just before and after this week count toward the run.
-        before = {n.day for n in neighbors.get(w_id, []) if n.day < 0 and (rule.tag is None or rule.tag in n.tags)}
-        after = {n.day for n in neighbors.get(w_id, []) if n.day > 6 and (rule.tag is None or rule.tag in n.tags)}
-        works_day = []
-        for day in range(-rule.max, 0):
-            works_day.append(1 if day in before else 0)
+
+        vars_by_day = defaultdict(list)
+        for shift_id in shift_ids:
+            shift = shifts[shift_id]
+            if rule.tag is None or rule.tag in shift.tags:
+                vars_by_day[shift.day].append(x[(worker_id, shift_id)])
+
+        adjacent_days = {
+            shift.day for shift in neighbors.get(worker_id, [])
+            if rule.tag is None or rule.tag in shift.tags
+        }
+        works_day = [int(day in adjacent_days) for day in range(-rule.max, 0)]
         for day in range(7):
-            todays = [
-                x[(w_id, s)]
-                for s in s_ids
-                if shifts[s].day == day and (rule.tag is None or rule.tag in shifts[s].tags)
-            ]
-            flag = model.NewBoolVar(f"works_{w_id}_{day}")
-            if todays:
-                model.AddMaxEquality(flag, todays)
+            day_vars = vars_by_day[day]
+            flag = model.NewBoolVar(f"works_{worker_id}_{day}")
+            if day_vars:
+                model.AddMaxEquality(flag, day_vars)
             else:
                 model.Add(flag == 0)
             works_day.append(flag)
-        for day in range(7, 7 + rule.max):
-            works_day.append(1 if day in after else 0)
+        works_day.extend(int(day in adjacent_days) for day in range(7, 7 + rule.max))
+
         window = rule.max + 1
         for start in range(0, len(works_day) - window + 1):
             model.Add(sum(works_day[start : start + window]) <= rule.max)
 
 
-def _result(req: SolveRequest, assignments, unfilled_ids, status_name, started) -> SolveResult:
+def _result(
+    req: SolveRequest,
+    assignments: list[Assignment],
+    unfilled_ids: list[str],
+    status_name: str,
+    started: float,
+) -> SolveResult:
     shifts = {s.id: s for s in req.shifts}
     workers = {w.id: w for w in req.workers}
     minutes = {w.id: 0 for w in req.workers}
-    for a in assignments:
-        minutes[a.userId] += shifts[a.shiftId].minutes
+    preferred = 0
+    for assignment in assignments:
+        shift = shifts[assignment.shiftId]
+        worker = workers[assignment.userId]
+        minutes[worker.id] += shift.minutes
+        preferred += int(is_preferred(worker, shift))
 
     could_work = {w.id for w in req.workers if any(is_eligible(w, s, req.rules) for s in req.shifts)}
     loads = [minutes[w] for w in could_work] or [0]
-    preferred = sum(1 for a in assignments if is_preferred(workers[a.userId], shifts[a.shiftId]))
 
     return SolveResult(
         assignments=sorted(assignments, key=lambda a: a.shiftId),
@@ -212,7 +224,7 @@ def _result(req: SolveRequest, assignments, unfilled_ids, status_name, started) 
     )
 
 
-def explain_unfilled(req: SolveRequest, shift) -> str:
+def explain_unfilled(req: SolveRequest, shift: Shift) -> str:
     certified = [w for w in req.workers if has_cert(w, shift)]
     if not certified:
         return f"Nobody has the {shift.requiredCert} certification for {describe_shift(shift)}."

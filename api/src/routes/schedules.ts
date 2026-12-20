@@ -5,8 +5,7 @@ import { checkEligibility, minutesByUser, shiftMinutes, withChanges } from "../d
 import { describeShift, hasStarted, isMonday } from "../domain/time.js";
 import { asyncRoute, badRequest, conflict, notFound } from "../errors.js";
 import type { AppContext } from "../services/context.js";
-import { generateSchedule, publishSchedule, rulesContext, shiftView } from "../services/scheduling.js";
-import type { Shift } from "../types.js";
+import { generateSchedule, publishSchedule, rulesContext, shiftView, teamFor, weekFromQuery } from "../services/scheduling.js";
 
 const Generate = z.object({ locationId: z.string(), weekStart: z.string().refine(isMonday, "weekStart must be a Monday") });
 const Reassign = z.object({ assignedUserId: z.string().nullable(), version: z.number().int() });
@@ -18,23 +17,24 @@ export async function managersOf(ctx: AppContext, locationId: string): Promise<s
 
 export async function weekView(ctx: AppContext, locationId: string, weekStart: string) {
   const schedule = await ctx.db.schedules.findOne({ locationId, weekStart });
-  const team = await ctx.db.users.find({ locationIds: locationId, role: "worker" }, { sort: { name: 1 } });
+  const team = await teamFor(ctx, locationId);
   const names = new Map(team.map((u) => [u._id, u.name]));
   const shifts = schedule ? await ctx.db.shifts.find({ scheduleId: schedule._id }) : [];
   shifts.sort((a, b) => a.day - b.day || a.startMin - b.startMin || a.seat - b.seat);
   const minutes = minutesByUser(shifts);
-  const loads = team.map((u) => minutes.get(u._id) ?? 0);
+  const teamRows = team.map((user) => ({
+    id: user._id,
+    name: user.name,
+    certifications: user.certifications,
+    minutes: minutes.get(user._id) ?? 0,
+    maxWeeklyMinutes: user.maxWeeklyMinutes,
+  }));
+  const loads = teamRows.map((row) => row.minutes);
   const filled = shifts.filter((s) => s.assignedUserId).length;
   return {
     schedule,
     shifts: shifts.map((s) => shiftView(s, names, schedule?.unfilledReasons)),
-    team: team.map((u) => ({
-      id: u._id,
-      name: u.name,
-      certifications: u.certifications,
-      minutes: minutes.get(u._id) ?? 0,
-      maxWeeklyMinutes: u.maxWeeklyMinutes,
-    })),
+    team: teamRows,
     coverage: { filled, total: shifts.length },
     hoursSpreadMinutes: loads.length ? Math.max(...loads) - Math.min(...loads) : 0,
   };
@@ -51,8 +51,7 @@ export function scheduleRoutes(ctx: AppContext) {
 
   router.get("/schedules", asyncRoute(async (req, res) => {
     const locationId = String(req.query.locationId ?? "");
-    const weekStart = String(req.query.week ?? "");
-    if (!isMonday(weekStart)) throw badRequest("Pass ?week=YYYY-MM-DD (a Monday).");
+    const weekStart = weekFromQuery(req.query.week);
     assertMember(req.user, locationId);
     const view = await weekView(ctx, locationId, weekStart);
     if (req.user!.role === "worker" && view.schedule?.status !== "published") {
@@ -124,7 +123,7 @@ export function scheduleRoutes(ctx: AppContext) {
     const week = await ctx.db.shifts.find({ scheduleId: shift.scheduleId });
     const freed = withChanges(week, [{ shiftId: shift._id, toUserId: null }]);
     const contextFor = await rulesContext(ctx, shift.locationId, schedule.weekStart);
-    const team = await ctx.db.users.find({ locationIds: shift.locationId, role: "worker" }, { sort: { name: 1 } });
+    const team = await teamFor(ctx, shift.locationId);
     const minutes = minutesByUser(freed);
     const rows = team.map((u) => {
       const check = checkEligibility(shift, u, contextFor(u, freed));
@@ -136,8 +135,7 @@ export function scheduleRoutes(ctx: AppContext) {
   }));
 
   router.get("/me/shifts", asyncRoute(async (req, res) => {
-    const weekStart = String(req.query.week ?? "");
-    if (!isMonday(weekStart)) throw badRequest("Pass ?week=YYYY-MM-DD (a Monday).");
+    const weekStart = weekFromQuery(req.query.week);
     const scheduleIds = await publishedScheduleIds(ctx, req.user!.locationIds, weekStart);
     const mine = await ctx.db.shifts.find({ scheduleId: { $in: scheduleIds }, assignedUserId: req.user!.id });
     mine.sort((a, b) => a.day - b.day || a.startMin - b.startMin);
@@ -150,8 +148,7 @@ export function scheduleRoutes(ctx: AppContext) {
   }));
 
   router.get("/me/open-shifts", asyncRoute(async (req, res) => {
-    const weekStart = String(req.query.week ?? "");
-    if (!isMonday(weekStart)) throw badRequest("Pass ?week=YYYY-MM-DD (a Monday).");
+    const weekStart = weekFromQuery(req.query.week);
     const me = (await ctx.db.users.findOne({ _id: req.user!.id }))!;
     const out = [];
     for (const locationId of me.locationIds) {
@@ -192,18 +189,21 @@ export function scheduleRoutes(ctx: AppContext) {
 
   router.get("/dashboard", requireRole("manager", "admin"), asyncRoute(async (req, res) => {
     const locationId = String(req.query.locationId ?? "");
-    const weekStart = String(req.query.week ?? "");
-    if (!isMonday(weekStart)) throw badRequest("Pass ?week=YYYY-MM-DD (a Monday).");
+    const weekStart = weekFromQuery(req.query.week);
     assertCanManage(req.user, locationId);
     const view = await weekView(ctx, locationId, weekStart);
     const pendingSwaps = await ctx.db.swaps.count({ locationId, status: "pending_approval" });
     const openSwaps = await ctx.db.swaps.count({ locationId, status: "open" });
     const recent = await ctx.db.audit.find({ locationIds: locationId }, { sort: { at: -1 }, limit: 6 });
-    const byDay = Array.from({ length: 7 }, (_, day) => {
-      const today = view.shifts.filter((s: Shift) => s.day === day);
-      return { day, total: today.length, filled: today.filter((s) => s.assignedUserId).length };
-    });
-    res.json({ ...view, pendingSwaps, openSwaps, recentActivity: recent, coverageByDay: byDay });
+    const coverageByDay = Array.from({ length: 7 }, (_, day) => ({ day, total: 0, filled: 0 }));
+    for (const shift of view.shifts) {
+      if (!Number.isInteger(shift.day)) continue;
+      const coverage = coverageByDay[shift.day];
+      if (!coverage) continue;
+      coverage.total++;
+      if (shift.assignedUserId) coverage.filled++;
+    }
+    res.json({ ...view, pendingSwaps, openSwaps, recentActivity: recent, coverageByDay });
   }));
 
   return router;

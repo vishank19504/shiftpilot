@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import zlib
+from collections import defaultdict
 from functools import lru_cache
 from typing import Literal, Optional
 
@@ -193,23 +194,35 @@ def _staffing(templates: list[TemplateIn], by_slot: dict[tuple[int, int], float]
     same customers, so an hour's demand is split between them in proportion to how
     many people each one has today. A shift is then sized for its busiest hour.
     """
-    out = []
-    for t in templates:
-        for day in t.days:
-            current = _current(t, day)
-            hours = [h for h in HOURS if t.startMin <= h * 60 < t.endMin]
+    hours_by_template = [
+        [hour for hour in HOURS if template.startMin <= hour * 60 < template.endMin]
+        for template in templates
+    ]
+    staff_by_hour: dict[tuple[int, int], int] = defaultdict(int)
+    for template, hours in zip(templates, hours_by_template):
+        for day in set(template.days):
+            staff = _current(template, day)
+            for hour in hours:
+                staff_by_hour[day, hour] += staff
+
+    suggestions = []
+    for template, hours in zip(templates, hours_by_template):
+        for day in template.days:
+            current = _current(template, day)
             best, peak = 0.0, 0.0
-            for h in hours:
-                on_floor = sum(_current(o, day) for o in templates if day in o.days and o.startMin <= h * 60 < o.endMin)
-                demand = by_slot.get((day, h), 0.0)
+            for hour in hours:
+                on_floor = staff_by_hour[day, hour]
+                demand = by_slot.get((day, hour), 0.0)
                 needed_total = demand / CUSTOMERS_PER_STAFF_HOUR
                 share = needed_total * current / on_floor if on_floor else needed_total
                 if share > best:
                     best, peak = share, demand
             suggested = int(min(current + 2, max(1, current - 2, math.ceil(best - 0.15))))
-            out.append(Suggestion(templateId=t.id, label=t.label, day=day, current=current,
-                                  suggested=suggested, peakPerHour=round(peak, 1)))
-    return out
+            suggestions.append(Suggestion(
+                templateId=template.id, label=template.label, day=day, current=current,
+                suggested=suggested, peakPerHour=round(peak, 1),
+            ))
+    return suggestions
 
 
 def warm(location_id: Optional[str] = None) -> None:

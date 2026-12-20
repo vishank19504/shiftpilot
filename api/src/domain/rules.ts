@@ -78,15 +78,15 @@ export function checkEligibility(shift: Shift, worker: User, ctx: Context): Elig
     return fail("OVER_LIMIT", `would exceed weekly limit by ${total - worker.maxWeeklyMinutes} minutes`);
   }
 
+  const nearbyMine = ctx.nearby?.filter((s) => s.assignedUserId === worker._id) ?? [];
   for (const rule of ctx.rules) {
-    const nearbyMine = (ctx.nearby ?? []).filter((s) => s.assignedUserId === worker._id);
     const problem = checkCustomRule(rule, shift, worker, mine, ctx.weekShifts, nearbyMine);
     if (problem) return problem;
   }
   return { ok: true };
 }
 
-function checkCustomRule(rule: ConstraintRule, shift: Shift, worker: User, mine: Shift[], week: Shift[], nearbyMine: Shift[] = []): Eligibility | null {
+function checkCustomRule(rule: ConstraintRule, shift: Shift, worker: User, mine: Shift[], week: Shift[], nearbyMine: Shift[]): Eligibility | null {
   const spec = rule.spec;
   switch (spec.type) {
     case "unavailable": {

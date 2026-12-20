@@ -5,6 +5,8 @@ import { assertCanManage, assertMember, requireAuth, requireRole } from "../auth
 import { asyncRoute, badRequest, notFound } from "../errors.js";
 import { isMonday } from "../domain/time.js";
 import type { AppContext } from "../services/context.js";
+import { weekFromQuery } from "../services/scheduling.js";
+import type { Availability } from "../types.js";
 
 const Slot = z
   .object({ day: z.number().int().min(0).max(6), startMin: z.number().int().min(0).max(1440), endMin: z.number().int().min(0).max(1440) })
@@ -27,18 +29,12 @@ const TemplateBody = z.object({
   tags: z.array(z.string()).default([]),
 }).refine((t) => t.endMin > t.startMin, "A shift must end after it starts");
 
-function week(q: unknown): string {
-  const value = String(q ?? "");
-  if (!isMonday(value)) throw badRequest("Pass ?week=YYYY-MM-DD (a Monday).");
-  return value;
-}
-
 export function planningRoutes(ctx: AppContext) {
   const router = Router();
   router.use(requireAuth);
 
   router.get("/availability/me", asyncRoute(async (req, res) => {
-    const weekStart = week(req.query.week);
+    const weekStart = weekFromQuery(req.query.week);
     const row = await ctx.db.availability.findOne({ _id: `${req.user!.id}:${weekStart}` });
     res.json(row ?? { userId: req.user!.id, weekStart, slots: [], preferred: [] });
   }));
@@ -55,12 +51,20 @@ export function planningRoutes(ctx: AppContext) {
   }));
 
   router.get("/availability", requireRole("manager", "admin"), asyncRoute(async (req, res) => {
-    const weekStart = week(req.query.week);
+    const weekStart = weekFromQuery(req.query.week);
     const locationId = String(req.query.locationId ?? "");
     assertCanManage(req.user, locationId);
     const team = await ctx.db.users.find({ locationIds: locationId, role: "worker" });
     const rows = await ctx.db.availability.find({ userId: { $in: team.map((u) => u._id) }, weekStart });
-    res.json(team.map((u) => ({ userId: u._id, name: u.name, ...(rows.find((router) => router.userId === u._id) ?? { slots: [], preferred: [] }) })));
+    const byUser = new Map<string, Availability>();
+    for (const row of rows) {
+      if (!byUser.has(row.userId)) byUser.set(row.userId, row);
+    }
+    res.json(team.map((user) => ({
+      userId: user._id,
+      name: user.name,
+      ...(byUser.get(user._id) ?? { slots: [], preferred: [] }),
+    })));
   }));
 
   router.get("/templates", asyncRoute(async (req, res) => {

@@ -109,9 +109,12 @@ class Workspace:
             return {"error": f"No worker named {name}"}
         user_id = person["id"]
         shifts = [describe_shift(self.shifts[s]) + f" (id {s})" for s, u in self.assigned.items() if u == user_id]
-        self._log("get_worker", {"name": name}, f"{person['name']}: {len(shifts)} shifts, {self.minutes(user_id)} min")
-        return {"userId": user_id, "name": person["name"], "minutesThisWeek": self.minutes(user_id),
-                "maxWeeklyMinutes": self.workers[user_id].maxWeeklyMinutes, "shifts": shifts}
+        minutes = self.minutes(user_id)
+        self._log("get_worker", {"name": name}, f"{person['name']}: {len(shifts)} shifts, {minutes} min")
+        return {
+            "userId": user_id, "name": person["name"], "minutesThisWeek": minutes,
+            "maxWeeklyMinutes": self.workers[user_id].maxWeeklyMinutes, "shifts": shifts,
+        }
 
     def find_eligible_workers(self, shiftId: str) -> list[dict]:
         shift = self.shifts.get(shiftId)
@@ -285,20 +288,28 @@ def _offline_plan(ws: Workspace, req: CopilotRequest) -> str:
     days = find_days(text, today)
     wanted = _label_filter(text, ws.shifts.values())
 
-    m = re.search(r"why (?:does|is) ([a-z]+)", text)
-    if m:
-        info = ws.get_worker(m.group(1))
+    def matching_shifts(user_id: str) -> list[str]:
+        return [
+            shift_id for shift_id, assignee in ws.assigned.items()
+            if assignee == user_id
+            and (not days or ws.shifts[shift_id].day in days)
+            and wanted(ws.shifts[shift_id])
+        ]
+
+    why = re.search(r"why (?:does|is) ([a-z]+)", text)
+    if why:
+        info = ws.get_worker(why.group(1))
         if "error" in info:
             return info["error"]
-        mine = [s for s, u in ws.assigned.items()
-                if u == info["userId"] and (not days or ws.shifts[s].day in days) and wanted(ws.shifts[s])]
-        if not mine:
+        shifts = matching_shifts(info["userId"])
+        if not shifts:
             return f"{info['name']} has no shifts then."
-        return " ".join(ws.explain_assignment(s)["explanation"] for s in mine)
+        return " ".join(ws.explain_assignment(s)["explanation"] for s in shifts)
 
     absent = ABSENCE.search(text)
-    named_absence = bool(absent and match_name(absent.group(1) or absent.group(2), roster))
-    if re.search(r"who (?:can|could|is able to) (?:cover|take|work)", text) and not named_absence:
+    absent_name = (absent.group(1) or absent.group(2)) if absent else ""
+    absent_worker = match_name(absent_name, roster) if absent else None
+    if re.search(r"who (?:can|could|is able to) (?:cover|take|work)", text) and absent_worker is None:
         if not days:
             return "Which day? For example: \"Who can cover Thursday 4-8?\""
         span = find_time_range(text)
@@ -319,15 +330,12 @@ def _offline_plan(ws: Workspace, req: CopilotRequest) -> str:
                 break
         return "Here's who could cover without breaking a rule. " + " · ".join(lines)
 
-    m = ABSENCE.search(text)
-    if m:
-        who = match_name(m.group(1) or m.group(2), roster)
-        if who is None:
-            return f"I don't know who \"{m.group(1) or m.group(2)}\" is."
-        info = ws.get_worker(who["name"])
-        ws.excluded.add(who["id"])
-        affected = [s for s, u in ws.assigned.items()
-                    if u == who["id"] and (not days or ws.shifts[s].day in days) and wanted(ws.shifts[s])]
+    if absent:
+        if absent_worker is None:
+            return f"I don't know who \"{absent_name}\" is."
+        info = ws.get_worker(absent_worker["name"])
+        ws.excluded.add(absent_worker["id"])
+        affected = matching_shifts(absent_worker["id"])
         started = [s for s in affected if s in ws.locked]
         affected = [s for s in affected if s not in ws.locked]
         if not affected:

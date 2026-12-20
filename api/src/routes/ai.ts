@@ -79,7 +79,7 @@ export function aiRoutes(ctx: AppContext) {
     const reply = await ctx.ai.post<Pick<AgentRun, "reply" | "changes" | "steps" | "mode">>("/copilot", {
       message,
       today: today(),
-      workers: team.map((u) => solverWorker(u, availability.get(u._id)?.slots ?? [], availability.get(u._id)?.preferred ?? [])),
+      workers: team.map((user) => solverWorker(user, availability.get(user._id))),
       shifts: shifts.map(solverShift),
       rules: rules.map((rule) => rule.spec),
       lockedShiftIds: shifts.filter((s) => hasStarted(s)).map((s) => s._id),

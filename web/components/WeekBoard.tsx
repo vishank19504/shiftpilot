@@ -5,8 +5,8 @@ import type { Shift } from "@/lib/types";
 
 const LABEL_COLORS = ["border-l-sky-500", "border-l-emerald-500", "border-l-amber-500", "border-l-violet-500", "border-l-rose-500", "border-l-teal-500", "border-l-orange-500"];
 
-function colorFor(label: string, labels: string[]) {
-  return LABEL_COLORS[labels.indexOf(label) % LABEL_COLORS.length];
+function compareShifts(a: Shift, b: Shift) {
+  return a.startMin - b.startMin || a.label.localeCompare(b.label) || a.seat - b.seat;
 }
 
 export function WeekBoard({ weekStart, shifts, onPick, highlightUserId }: {
@@ -15,13 +15,23 @@ export function WeekBoard({ weekStart, shifts, onPick, highlightUserId }: {
   onPick?: (s: Shift) => void;
   highlightUserId?: string;
 }) {
-  const labels = [...new Set(shifts.map((shift) => shift.label))];
+  const shiftsByDay = new Map<number, Shift[]>();
+  const labelColors = new Map<string, string>();
+  for (const shift of shifts) {
+    const day = shiftsByDay.get(shift.day);
+    if (day) day.push(shift);
+    else shiftsByDay.set(shift.day, [shift]);
+
+    if (!labelColors.has(shift.label)) {
+      labelColors.set(shift.label, LABEL_COLORS[labelColors.size % LABEL_COLORS.length]);
+    }
+  }
   const today = todayIso();
   return (
     <div className="grid grid-cols-7 gap-2 overflow-x-auto">
       {DAYS.map((name, day) => {
         const date = addDays(weekStart, day);
-        const items = shifts.filter((shift) => shift.day === day).sort((a, b) => a.startMin - b.startMin || a.label.localeCompare(b.label) || a.seat - b.seat);
+        const items = shiftsByDay.get(day)?.sort(compareShifts) ?? [];
         const unfilled = items.filter((shift) => !shift.assignedUserId).length;
         return (
           <div key={day} className="min-w-[132px]">
@@ -36,7 +46,7 @@ export function WeekBoard({ weekStart, shifts, onPick, highlightUserId }: {
                 const mine = highlightUserId && shift.assignedUserId === highlightUserId;
                 return (
                   <button key={shift._id} onClick={() => onPick?.(shift)} disabled={!onPick}
-                    className={`w-full rounded-md border-l-4 px-2 py-1.5 text-left text-xs shadow-sm transition ${colorFor(shift.label, labels)} ${
+                    className={`w-full rounded-md border-l-4 px-2 py-1.5 text-left text-xs shadow-sm transition ${labelColors.get(shift.label)} ${
                       !shift.assignedUserId ? "bg-amber-50 ring-1 ring-amber-200" : mine ? "bg-brand-50 ring-1 ring-brand-200" : "bg-white ring-1 ring-ink-100"
                     } ${onPick ? "hover:ring-brand-500" : "cursor-default"}`}>
                     <p className="font-semibold text-ink-900">{shift.label}</p>

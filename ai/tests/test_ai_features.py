@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-from app.forecast import ForecastRequest, TemplateIn, forecast
+from app.forecast import ForecastRequest, TemplateIn, _staffing, forecast
 from app.main import app
 from app.policy import PolicyQuestion, answer, split_sections
 from app.rules_parser import Person, RuleParseRequest, parse_rule
@@ -54,6 +54,18 @@ def test_forecast_model_beats_seasonal_naive_in_backtest():
     assert result.backtest["gradient_boosting"].mape < result.backtest["seasonal_naive"].mape
     assert 1 <= result.suggestions[0].suggested <= 6
     assert "synthetic" in result.dataSource
+
+
+def test_duplicate_template_days_do_not_double_count_staff_on_the_floor():
+    templates = [
+        TemplateIn(id="lunch", label="Lunch", days=[0, 0], startMin=720, endMin=780, staffNeeded=1),
+        TemplateIn(id="cashier", label="Cashier", days=[0], startMin=720, endMin=780,
+                   staffNeeded=2, staffByDay={"0": 3}),
+    ]
+    suggestions = _staffing(templates, {(0, 12): 210})
+    assert [(s.templateId, s.current, s.suggested) for s in suggestions] == [
+        ("lunch", 1, 2), ("lunch", 1, 2), ("cashier", 3, 5),
+    ]
 
 
 def test_eval_scorecard_meets_every_threshold():
